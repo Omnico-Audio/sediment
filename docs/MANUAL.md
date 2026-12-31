@@ -1,0 +1,52 @@
+# Sediment 0.1 manual
+
+Sediment listens to your song, remembers it, and lets earlier moments surface again later, more worn each time.
+
+## Install
+
+- **Mac:** copy `Sediment 0.1.vst3` to `~/Library/Audio/Plug-Ins/VST3`. For Logic, copy `Sediment 0.1.component` to `~/Library/Audio/Plug-Ins/Components`. This preview isn't notarised, so macOS may block it: open System Settings, then Privacy & Security, and choose Open Anyway.
+- **Windows:** copy the `Sediment 0.1.vst3` folder to `C:\Program Files\Common Files\VST3`.
+
+Then rescan plugins in your DAW.
+
+## First listen
+
+1. Put Sediment on a track, a group or the master.
+2. Play the song once from the start. It is already working during this first play.
+3. After that, loops, jumps and exports all give the same returns. **Heard** at the top shows how far it has listened.
+
+If you change the music, play the changed part through again. If you jump into a part it hasn't heard, it uses what it has.
+
+No DAW handy? Open the standalone app, drop a track on it and press Listen. Save result writes a WAV.
+
+## Controls
+
+| Control | What it does |
+| --- | --- |
+| Memory | How far back a return can come from, 0:30 to 3:00 |
+| Recall | Right: slices that resemble the sound playing now. Left: its opposite |
+| Erosion | How much a slice loses each time it returns |
+| How often | How often Sediment steps in at the top of the arc |
+| Mix | Up to 50%, returns are added to the track. Past that, the track fades out |
+| Crumble, Silt, Drag, Shear | How often each treatment is chosen: grains drop out; muffled; slower and lower; a short stutter |
+| Protected beats | Steps where Sediment never steps in (Grid only) |
+| Arc | Rise grows, then stays. Tide swells and drains once per arc |
+| Arc length | 1 to 10 minutes. If the song is shorter than the arc, shorten the arc to hear its top |
+| Timing | Grid lands on the DAW's sixteenths. Follow lands on the track's own attacks, for music played without a click |
+| Seed | Same seed and settings, same returns |
+| Take | A short code for the whole set of returns. Two plays with the same code used the same returns |
+
+Double-click a control to reset it.
+
+## Reading the rings
+
+The rim is now and the centre is the oldest sound. Once round is one bar. Dark to pale is dark to bright, blue is pitched, and red has already returned. Click a slice to hear it or lock it. A locked slice never wears, and stays available after it leaves the memory.
+
+## Good to know
+
+- Sediment delays the track by about 64 ms (up to 70 ms, depending on the sample rate) so it can hear an attack before answering it. Your DAW makes up for this, but avoid it on a track you are playing live.
+- It remembers the first 20 minutes of a song. After that, the track passes through.
+- The memory is saved in `Documents/inert.studio/Sediment/Memory`, about 23 MB a minute at 48 kHz. Move that folder too if you move a project to another computer. Without it the project still opens, and needs one more listen.
+- Changing the sample rate empties the memory, so play the song once more. Export at the project's sample rate.
+- Automating a control changes the plan while the song plays. Heavy automation can differ slightly between a live play and an export.
+- Each preview version installs beside the last as its own plugin.

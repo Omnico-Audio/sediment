@@ -1,0 +1,158 @@
+// The promise under test: the same song and settings give the same returns however the playhead got there.
+#include "../Source/engine/Engine.h"
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <random>
+#include <string>
+
+using namespace sediment;
+// Overlapping returns may be added up in another order, which can move a sample by one rounding step (about -160 dB).
+constexpr float rounding = 1.0e-7f;
+// After an edit, the engine keeps old samples that differ from the new ones by less than -100 dB.
+constexpr float afterEdit = 2.0e-5f;
+static int failures = 0, checks = 0;
+static void check (bool ok, const std::string& what) { ++checks; if (! ok) ++failures; std::printf ("%s  %s\n", ok ? "ok  " : "FAIL", what.c_str()); }
+
+struct Song { double rate; double bpm; std::vector<float> l, r; };
+
+static Song makeSong (double rate, double seconds, double bpm, unsigned seed)
+{
+    Song s { rate, bpm, {}, {} }; const auto n = (size_t) (rate * seconds); s.l.assign (n, 0); s.r.assign (n, 0);
+    std::mt19937 g (seed); auto u = [&] { return (float) (g() >> 8) / 16777216.0f; };
+    const double step = 15.0 / bpm * rate;
+    for (int k = 0; k * step < (double) n; ++k)
+    {
+        const int kind = k % 4 == 0 ? 0 : k % 4 == 2 ? 1 : u() < 0.35f ? 2 : 3;
+        if (kind == 3) continue;
+        const auto at = (size_t) (k * step); const float hz = kind == 0 ? 55 : 220 * std::pow (2.0f, (float) (int) (u() * 12) / 12), pan = u(), level = 0.25f + 0.3f * u();
+        for (size_t i = 0; i < (size_t) (rate * 0.3) && at + i < n; ++i)
+        {
+            const float t = (float) (i / rate);
+            const float v = level * (kind == 0 ? std::sin (6.2831853f * hz * t) * std::exp (-t * 12) : kind == 1 ? (u() * 2 - 1) * std::exp (-t * 60)
+                                                 : (std::fmod (hz * t, 1.0f) * 2 - 1) * std::exp (-t * 9)) * std::min (1.0f, (float) i / 40.0f);
+            s.l[at + i] += v * (1 - 0.5f * pan); s.r[at + i] += v * (0.5f + 0.5f * pan);
+        }
+    }
+    return s;
+}
+
+/** Plays song samples [from, to) and returns what came out for them (latency removed by playing on, then silence). */
+struct Player
+{
+    Engine& e; const Song& s; Params p; float mix = 1.0f; bool offline = true; std::vector<float> out;
+    std::vector<std::int64_t> where;                                    // song position of each output sample
+    std::vector<std::int64_t> queue;
+    Player (Engine& en, const Song& so, Params pa) : e (en), s (so), p (pa), queue ((size_t) en.latency(), -1) {}
+    void run (std::int64_t from, std::int64_t to, int block)
+    {
+        std::vector<float> a, b;
+        for (auto i = from; i < to;)
+        {
+            const int n = (int) std::min<std::int64_t> (block, to - i);
+            a.resize ((size_t) n); b.resize ((size_t) n);
+            for (int j = 0; j < n; ++j) { a[(size_t) j] = s.l[(size_t) (i + j)]; b[(size_t) j] = s.r[(size_t) (i + j)]; queue.push_back (i + j); }
+            Transport t; t.playing = true; t.position = i; t.bpm = s.bpm; t.ppq = (double) i / s.rate * s.bpm / 60; t.barStartPpq = std::floor (t.ppq / 4) * 4;
+            e.process (a.data(), b.data(), n, t, p, mix, offline);
+            for (int j = 0; j < n; ++j) { out.push_back (a[(size_t) j]); out.push_back (b[(size_t) j]); where.push_back (queue[out.size() / 2 - 1]); }
+            i += n;
+        }
+    }
+};
+/** Greatest difference between two runs at the song positions they share, from `skip` output samples in. */
+static float difference (const Player& a, const Player& ref, size_t skip, size_t* compared = nullptr)
+{
+    std::vector<std::int64_t> index (ref.s.l.size(), -1);
+    for (size_t i = 0; i < ref.where.size(); ++i) if (ref.where[i] >= 0) index[(size_t) ref.where[i]] = (std::int64_t) i;
+    float d = 0; size_t n = 0;
+    for (size_t i = skip; i < a.where.size(); ++i)
+        if (a.where[i] >= 0 && index[(size_t) a.where[i]] >= 0)
+        {
+            const auto j = (size_t) index[(size_t) a.where[i]]; ++n;
+            d = std::max (d, std::max (std::abs (a.out[2 * i] - ref.out[2 * j]), std::abs (a.out[2 * i + 1] - ref.out[2 * j + 1])));
+        }
+    if (compared) *compared = n;
+    return d;
+}
+
+int main (int argc, char** argv)
+{
+    const std::string part = argc > 1 ? argv[1] : "all";       // grid, follow, rest or all: ctest runs them side by side
+    for (const auto timing : { Timing::grid, Timing::follow })
+    {
+        if (part != "all" && part != (timing == Timing::grid ? "grid" : "follow")) continue;
+        const std::string mode = timing == Timing::grid ? "grid: " : "follow: ";
+        const Song song = makeSong (48000, 70, 124, 5); const auto end = (std::int64_t) song.l.size();
+        Params p; p.arcSeconds = 60; p.often = 90; p.timing = timing;
+
+        Engine e1 (48000); Player first (e1, song, p); first.run (0, end, 512);
+        const auto take = e1.take(); const auto count = e1.events().size();
+        std::printf ("%s%zu slices, %zu returns, take %04X\n", mode.c_str(), e1.slices().size(), count, take);
+        check (e1.slices().size() > 150 && e1.slices().size() < 700, mode + "attacks are found");
+        check (count > 40, mode + "slices return");
+        float loudest = 0; for (auto x : first.out) loudest = std::max (loudest, std::abs (x));
+        check (loudest > 0.05f && loudest <= 1.0f, mode + "returns can be heard and never exceed full scale");
+
+        { Engine e (48000); Player o (e, song, p); o.run (0, end, 37); check (difference (o, first, 0) < rounding && e.take() == take, mode + "block size makes no difference"); }
+        { Engine e (48000); Player o (e, song, p); o.offline = false; std::int64_t i = 0; while (i < end) { const auto n = std::min<std::int64_t> (48000, end - i); o.run (i, i + n, 512); e.topUp(); i += n; }
+          check (difference (o, first, 0) < rounding, mode + "real time and export are the same"); }
+        { Player again (e1, song, p); again.queue.assign ((size_t) e1.latency(), -1); again.run (0, end, 512);
+          check (difference (again, first, (size_t) e1.latency()) < rounding && e1.take() == take, mode + "a second play is the same as the first"); }
+        { const auto lo = (std::int64_t) (30.3 * 48000), hi = (std::int64_t) (38.1 * 48000); Player loop (e1, song, p);
+          for (int i = 0; i < 4; ++i) { loop.run (lo, hi, 480); }
+          loop.run (hi, end, 480); size_t n = 0;
+          check (difference (loop, first, (size_t) e1.latency(), &n) < rounding && n > 1000000 && e1.take() == take, mode + "looping a section four times, then playing on, is the same"); }
+        { Player jump (e1, song, p); for (double at : { 55.0, 12.345, 41.7, 3.0, 62.2 }) jump.run ((std::int64_t) (at * 48000), (std::int64_t) (at * 48000) + 150001, 256);
+          check (difference (jump, first, (size_t) e1.latency()) < rounding, mode + "jumping around lands in the same sound, mid-return included"); }
+        { Engine e (48000); std::int64_t i = 0; while (i < end) { const int n = (int) std::min<std::int64_t> (5000, end - i); Transport t; t.playing = true; t.position = i; t.bpm = song.bpm; t.ppq = (double) i / 48000 * song.bpm / 60; t.barStartPpq = std::floor (t.ppq / 4) * 4;
+              e.learn (&song.l[(size_t) i], &song.r[(size_t) i], i, n, t, p); i += n; }
+          e.planAll (p); check (e.take() == take, mode + "a saved memory gives the same returns"); 
+          Player o (e, song, p); o.run (40 * 48000, 50 * 48000, 512); check (difference (o, first, (size_t) e.latency()) < rounding, mode + "and the same sound"); }
+        { Engine e (48000); Player o (e, song, p); o.run (45 * 48000, 60 * 48000, 512); const auto partial = e.take(); o.run (0, end, 512);
+          check (e.take() == take && partial != take, mode + "hearing the song out of order ends in the same place once it has all been heard"); }
+        { Song edited = song; const Song other = makeSong (48000, 70, 124, 99); for (size_t i = 20 * 48000; i < 26 * 48000; ++i) { edited.l[i] = other.l[i]; edited.r[i] = other.r[i]; }
+          Engine fresh (48000); Player f (fresh, edited, p); f.run (0, end, 512); Player o (e1, edited, p); o.run (0, end, 512); Player o2 (e1, edited, p); o2.run (0, end, 512);
+          check (e1.take() == fresh.take() && difference (o2, f, (size_t) e1.latency()) < afterEdit, mode + "after an edit, one more listen matches a fresh start"); }
+        { Engine e (48000); Params q = p; q.seed = 77; Player o (e, song, q); o.run (0, end, 512); check (e.take() != take, mode + "another seed gives another take");
+          o.p.seed = p.seed; o.run (0, 512, 512); check (e.take() == take, mode + "going back to a seed brings its take back"); }
+
+        std::printf ("\n");
+        Engine e (48000); Player o (e, song, p); o.run (0, end, 512);
+        const auto lock = e.events()[5].source; e.requestLock (lock, true); o.run (0, 512, 512);
+        bool wornOk = true, gapOk = true, protectedOk = true, lockedOk = true; int lockedReturns = 0;
+        for (size_t i = 0; i < e.events().size(); ++i)
+        {
+            const auto& x = e.events()[i];
+            if (x.at - x.source < 4 * 48000 - 1) gapOk = false;
+            if (timing == Timing::grid) for (const auto& s : e.steps()) if (s.at == x.at && s.inBar % 4 == 0) protectedOk = false;
+            if (x.source == lock) { ++lockedReturns; if (x.left != 1.0f) lockedOk = false; }
+            for (size_t j = 0; j < i; ++j) if (e.events()[j].source == x.source && x.source != lock && e.events()[j].left <= x.left) wornOk = false;
+        }
+        check (wornOk, mode + "every return of a slice is more worn than the one before");
+        check (gapOk, mode + "nothing returns before it is four seconds old");
+        check (protectedOk, mode + "protected beats are left alone");
+        check (lockedOk && lockedReturns > 0, mode + "a locked slice never wears");
+        Params m = p; m.memorySeconds = 30; o.p = m; o.run (0, 512, 512); bool windowOk = true;
+        for (const auto& x : e.events()) if (x.source != lock && x.at - x.source > 30 * 48000) windowOk = false;
+        check (windowOk, mode + "the memory window is respected");
+        Params none = p; none.often = 0; Engine quiet (48000); Player dry (quiet, song, none); dry.mix = 0.0f; dry.run (0, end, 333); float d = 0;
+        for (size_t i = 0; i < dry.where.size(); ++i) if (dry.where[i] >= 0) d = std::max (d, std::abs (dry.out[2 * i] - song.l[(size_t) dry.where[i]]));
+        check (d == 0.0f, mode + "at Mix 0 the track passes through untouched");
+        std::printf ("\n");
+    }
+    if (part == "all" || part == "rest") for (double rate : { 44100.0, 88200.0, 96000.0 })
+    {
+        const Song song = makeSong (rate, 40, 120, 3); Params p; p.arcSeconds = 60; p.often = 100; Engine e (rate); Player o (e, song, p); o.run (0, (std::int64_t) song.l.size(), 512);
+        bool clean = true; for (auto x : o.out) if (! std::isfinite (x)) clean = false;
+        check (clean && e.events().size() > 10, std::to_string ((int) rate) + " Hz works, latency " + std::to_string (1000.0 * e.latency() / rate).substr (0, 4) + " ms");
+    }
+    if (part == "all" || part == "rest")
+    {   // how long the audio thread could be held up when a setting changes near the end of a long song
+        const Song song = makeSong (48000, 600, 128, 8); Params p; Engine e (48000); Player o (e, song, p); o.run (0, (std::int64_t) song.l.size(), 512);
+        double worst = 0; for (int i = 0; i < 20; ++i) { o.p.recall = (float) i; const auto t = std::chrono::steady_clock::now(); o.run (500 * 48000, 500 * 48000 + 512, 512); worst = std::max (worst, std::chrono::duration<double> (std::chrono::steady_clock::now() - t).count()); }
+        std::printf ("ten-minute song: %zu slices, %zu returns; a changed setting takes up to %.2f ms\n", e.slices().size(), e.events().size(), worst * 1000);
+        check (worst < 0.05, "replanning a ten-minute song is quick");
+    }
+    std::printf ("\n%d of %d checks passed\n", checks - failures, checks);
+    return failures ? 1 : 0;
+}
