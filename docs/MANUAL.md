@@ -36,6 +36,7 @@ The IN and OUT meters at the top show sound arriving and leaving. If IN stays em
 | Recall | Right: slices that resemble the sound playing now. Left: its opposite |
 | Erosion | How much a slice loses each time it returns |
 | How often | How often Sediment steps in at the top of the arc |
+| Break | How badly returns malfunction. Four faults: low, middle and high tear apart in time; one of them sticks on a fragment and lets go by chance while the rest plays on; samples rot into coarse, held, partly lost packets; the transport stalls and lurches back. Which ones strike depends on the slice and the seed. Gentle at first, out of hand past the middle, and worse for worn slices. The track itself is never broken |
 | Slow | Plays every return slower, lower and longer, down to a fifth of its speed. Rolls run down instead of speeding up. The track itself keeps its speed. With Cut in at 100%, the track itself seems to break and slow down |
 | Mix | Up to 50%, returns are added to the track. Past that, the track gives way to them while they sound. It never goes silent |
 | Returns only | Leaves the track out, so you hear the returns by themselves |

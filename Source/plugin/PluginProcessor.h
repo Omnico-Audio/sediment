@@ -79,7 +79,7 @@ private:
     juce::File trackFile; juce::AudioBuffer<float> track;
     std::atomic<bool> trackPlaying { false }; std::atomic<std::int64_t> trackPosition { 0 };
 
-    std::array<std::atomic<float>*, 20> raw {}; std::array<std::atomic<float>*, 16> rawProtect {};
+    std::array<std::atomic<float>*, 21> raw {}; std::array<std::atomic<float>*, 16> rawProtect {};
     std::unique_ptr<Keeper> keeper;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SedimentProcessor)
 };

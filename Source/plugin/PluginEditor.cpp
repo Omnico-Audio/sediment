@@ -245,8 +245,8 @@ void Rings::paint (juce::Graphics& g)
     }
     if (last != nullptr)
     {
-        const bool right = lastAt.x > cx, low = lastAt.y > cy; const float x = right ? 748.0f - 220 : 2.0f, y = low ? 696.0f : 0.0f;
-        const juce::Point<float> from (right ? 690.0f : 60.0f, low ? 692.0f : 58.0f); const auto j = right ? juce::Justification::right : juce::Justification::left; const float al = std::min (1.0f, lastAlpha * 1.6f);
+        const bool right = lastAt.x > cx, low = lastAt.y > cy; const float x = right ? 748.0f - 220 : 2.0f, more = last->faults ? 17.0f : 0.0f, y = low ? 696.0f - more : 0.0f;
+        const juce::Point<float> from (right ? 690.0f : 60.0f, low ? 692.0f - more : 58.0f + more); const auto j = right ? juce::Justification::right : juce::Justification::left; const float al = std::min (1.0f, lastAlpha * 1.6f);
         g.setColour (look::ink2.withAlpha (al)); g.drawLine ({ from, from + (lastAt - from) * 0.82f }, 1.0f);
         const char* const names[] = { "crumble", "silt", "drag", "shear", "clean" };
         juce::StringArray did; if (last->piece > 0 && last->treatment != Treatment::shear) did.add ("rolled"); if (last->reverse) did.add ("reversed");
@@ -254,6 +254,8 @@ void Rings::paint (juce::Graphics& g)
         text (g, "from " + look::time ((double) last->source / snap->sampleRate), x, y, 220, look::ink.withAlpha (al), 14, j);
         text (g, juce::String (names[(int) last->treatment]) + ", " + juce::String (juce::roundToInt (last->left * 100)) + "% left", x, y + 17, 220, look::mute.withAlpha (al), 13, j);
         text (g, did.joinIntoString (", "), right ? x - 100 : x, y + 34, 320, look::mute.withAlpha (al), 13, j);
+        did.clear(); if (last->faults & faultTear) did.add ("torn"); if (last->faults & faultStick) did.add ("stuck"); if (last->faults & faultRot) did.add ("rotten"); if (last->faults & faultStall) did.add ("stalling");
+        text (g, did.joinIntoString (", "), right ? x - 100 : x, y + 51, 320, look::accent.withAlpha (al), 13, j);
     }
     if (snap->slices.empty())
         text (g, proc.standalone() ? "Open a track, or drop one here" : "Play the song from the start", 0, cy - R / 2, 750, look::mute, 15, juce::Justification::centred);
@@ -335,10 +337,11 @@ SedimentEditor::SedimentEditor (SedimentProcessor& p)
     add (rings); add (arc); add (protect);
     auto bar = [&] (juce::OwnedArray<Bar>& to, const char* id, const char* name, const char* hint, const char* tip) { add (*to.add (new Bar (p.apvts, id, name, hint, tip))); };
     bar (bars, "memory", "MEMORY", "how far back it can reach", "How far back a return can come from: one second to three minutes"); bar (bars, "recall", "RECALL", "left: sounds unlike this moment. right: sounds like it", "Right: slices that resemble the sound playing now. Left: its opposite");
-    bar (bars, "erosion", "EROSION", "how worn a sound gets each time it returns", "How much a slice loses each time it comes back"); bar (bars, "often", "HOW OFTEN", "how busy it gets", "How often Sediment steps in at the top of the arc");
+    bar (bars, "erosion", "EROSION", "how worn each return gets", "How much a slice loses each time it comes back"); bar (bars, "often", "HOW OFTEN", "how busy it gets", "How often Sediment steps in at the top of the arc");
     bar (bars, "mix", "MIX", "past the middle, returns push the track aside", "Up to the middle, returns are added to the track. Past it, the track gives way to them while they sound");
     bar (bars, "wait", "WAIT", "how soon a sound can return", "How old a sound must be before it can return. Short: glitches start at once, even on one bar. Long: only echoes from further back");
     bar (bars, "slow", "SLOW", "drags every glitch down", "Every return plays slower, lower and longer, down to a fifth of its speed. Rolls run down instead of speeding up. The track itself is not slowed");
+    bar (bars, "break", "BREAK", "how badly it malfunctions", "Returns fail as they play: bands tear apart, one sticks and lets go by chance, samples rot, the transport stalls. Gentle at first, out of hand past the middle, and worse for worn sounds");
     bar (treats, "crumble", "CRUMBLE", "breaks it into grains", "Drops grains out of the slice and shuffles them"); bar (treats, "silt", "SILT", "muffles it, like mud", "Dulls the slice, as if heard through mud");
     bar (treats, "drag", "DRAG", "slower and lower", "Slows the slice and lowers its pitch"); bar (treats, "shear", "SHEAR", "a short, fading stutter", "Repeats its attack in a short stutter");
     bar (moves, "roll", "ROLL", "repeats in time", "How many returns repeat in short pieces, in time, sometimes faster and faster. Shear already repeats, so it never rolls");
@@ -378,9 +381,10 @@ SedimentEditor::~SedimentEditor() { stopTimer(); }
 void SedimentEditor::place()
 {
     rings.setBounds (34, 74, 750, 750); const int x = 834, w = 372; int y = 80;
-    for (auto* b : bars) { b->setBounds (x, y, w, 44); y += 50; } y -= 100;
+    for (auto* b : bars) { b->setBounds (x, y, w, 44); y += 50; } y -= 150;
     bars[0]->setBounds (x, 80, 174, 44); bars[5]->setBounds (x + 198, 80, 174, 44);      // these share rows
     bars[3]->setBounds (x, 230, 174, 44); bars[6]->setBounds (x + 198, 230, 174, 44);
+    bars[2]->setBounds (x, 180, 174, 44); bars[7]->setBounds (x + 198, 180, 174, 44);
     y += 14; for (int i = 0; i < 4; ++i) treats[i]->setBounds (x + (i % 2) * 198, y + (i / 2) * 48, 174, 44);
     y += 96; for (int i = 0; i < 5; ++i) moves[i]->setBounds (x + (i % 3) * 128, y + (i / 3) * 48, i == 4 ? 244 : 116, 44);
     y += 98; protect.setBounds (x, y, w, 40); y += 56;

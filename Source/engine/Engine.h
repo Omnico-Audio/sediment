@@ -21,6 +21,12 @@ namespace sediment
     So a loop, a jump and an export give the same returns, as long as Sediment has heard the song up to that point. */
 
 enum class Treatment { crumble, silt, drag, shear, clean };      // clean: all four turned down
+/*  Break: ways a return can fail while it plays. One slider sets how many and how badly; the slice and the seed choose which.
+    tear    low, middle and high drift apart in time and speed
+    stick   one of those bands catches on a fragment and lets go by chance, while the others play on
+    rot     the samples are held and rounded in packets, and some packets are lost
+    stall   the transport sags, stops and lurches back */
+enum Fault : std::uint8_t { faultTear = 1, faultStick = 2, faultRot = 4, faultStall = 8 };
 enum { moveRoll, moveReverse, movePitch, moveSpeed };
 enum class Arc { rise, tide, steady };             // steady: all of it from the first moment
 enum class Timing { grid, follow };
@@ -35,6 +41,7 @@ struct Params
     std::array<float, 4> treat { 60, 45, 30, 25 };
     std::array<float, 4> moves { 35, 25, 25, 15 };                  // chance of each; they stack on the treatment and on each other
     float slow = 0.0f;                          // 0..100: every return plays slower, lower and longer, down to a fifth of its speed
+    float breakage = 0.0f;                      // 0..100
     float cut = 40.0f;                          // chance that a return takes the track's place
     std::uint32_t protectedSteps = 0x1111;      // bit per sixteenth of the bar
     Arc arc = Arc::rise;
@@ -45,7 +52,7 @@ struct Params
     bool operator== (const Params& o) const
     {
         return memorySeconds == o.memorySeconds && waitSeconds == o.waitSeconds && recall == o.recall && erosion == o.erosion && often == o.often && treat == o.treat
-            && slow == o.slow && moves == o.moves && cut == o.cut
+            && slow == o.slow && breakage == o.breakage && moves == o.moves && cut == o.cut
             && protectedSteps == o.protectedSteps && arc == o.arc && arcSeconds == o.arcSeconds && timing == o.timing && seed == o.seed;
     }
     bool operator!= (const Params& o) const { return ! (*this == o); }
@@ -78,6 +85,7 @@ struct Event
     float pace = 1;                             // from Slow: 1 is its own speed, 0.2 the slowest
     float speedTo = 1;                          // speed it ends at: 0 stops like tape, 2 doubles
     bool reverse = false, cuts = false;
+    std::uint8_t faults = 0; float harm = 0, level = 0;      // harm: how badly, 0..1; level: of the slice
 };
 
 struct Step { std::int64_t at = 0; std::int32_t bar = 0; std::int32_t inBar = 0; };
@@ -162,6 +170,9 @@ private:
         bool on = false; Event e; int n = 0, length = 0; bool preview = false;
         float a = 1, lpL = 0, lpR = 0, lp2L = 0, lp2R = 0;
         int in = 0, piece = 0; double phase = 0, span = 0, rate = 1; float level = 1;     // of the repeat being played
+        // faults
+        float speed = 1; double stuckAt = 0; int stuckN = 0, stuckLength = 0, stuckTurn = 0, waitForStick = 0, held = 0;
+        float bandLow[2][2] {}, bandHigh[2][2] {}, heldL = 0, heldR = 0;
     };
     struct Segment { std::int64_t position; int length; bool playing; };
 

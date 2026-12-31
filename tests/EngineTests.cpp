@@ -83,7 +83,7 @@ int main (int argc, char** argv)
         if (part != "all" && part != (timing == Timing::grid ? "grid" : "follow")) continue;
         const std::string mode = timing == Timing::grid ? "grid: " : "follow: ";
         const Song song = makeSong (48000, 70, 124, 5); const auto end = (std::int64_t) song.l.size();
-        Params p; p.arcSeconds = 60; p.often = 90; p.timing = timing; p.waitSeconds = 0.1f; p.slow = timing == Timing::grid ? 70.0f : 0.0f; p.moves = { 55, 45, 45, 45 }; p.cut = 50;
+        Params p; p.arcSeconds = 60; p.often = 90; p.timing = timing; p.waitSeconds = 0.1f; p.slow = timing == Timing::grid ? 70.0f : 0.0f; p.breakage = timing == Timing::grid ? 90.0f : 60.0f; p.moves = { 55, 45, 45, 45 }; p.cut = 50;
 
         Engine e1 (48000); Player first (e1, song, p); first.run (0, end, 512);
         const auto take = e1.take(); const auto count = e1.events().size();
@@ -169,6 +169,29 @@ int main (int argc, char** argv)
                 if (x.at + x.length >= end || ! alone (e, i)) continue; ++seen; std::vector<float> half; const int n = x.length / 2 - 1000; for (int j = 0; j < n; ++j) half.push_back (w[(size_t) (x.at + 200 + 2 * j)]);
                 good += alike (half.data(), &song.l[(size_t) x.source + 100], n, 1) > 0.9; }
             std::printf ("slow: %d of %d\n", good, seen); check (same && longer && seen > 3 && good * 10 >= seen * 9, "Slow at half speed plays the same returns at the same moments, half as fast");
+        }
+        {   // the faults: many seeds at a middle setting, to catch each one striking alone
+            const char* const names[] = { "tear", "stick", "rot", "stall" }; int seen[4] {}, changed[4] {}; double level[4] {}; bool still = true, finite = true;
+            for (int seed = 1; seed <= 8; ++seed)
+            {
+                Params q = base; q.seed = seed; Params p = q; p.breakage = 65; Engine whole (48000), e (48000); const auto before = wetRun (whole, q), w = wetRun (e, p); still = still && e.events().size() == whole.events().size();
+                for (auto x : w) finite = finite && std::isfinite (x);
+                for (size_t i = 0; still && i < e.events().size(); ++i)
+                {
+                    const auto& x = e.events()[i]; still = x.at == whole.events()[i].at && x.source == whole.events()[i].source; const int n = x.length - 300; if (x.at + x.length >= end || n < 4000 || ! alone (e, i)) continue;
+                    for (int f = 0; f < 4; ++f) if (x.faults == (1 << f))
+                    {
+                        double a = 0, b = 0; for (int k = 0; k < n; ++k) { a += std::pow ((double) before[(size_t) (x.at + 100 + k)], 2); b += std::pow ((double) w[(size_t) (x.at + 100 + k)], 2); }
+                        ++seen[f]; level[f] += 10 * std::log10 ((b + 1e-9) / (a + 1e-9)); changed[f] += alike (&w[(size_t) x.at + 100], &before[(size_t) x.at + 100], n, 1) < 0.98;
+                    }
+                }
+            }
+            check (still && finite, "Break never moves a return, and the sound stays finite");
+            for (int f = 0; f < 4; ++f)
+            {
+                std::printf ("%s: alone in %d returns, clearly changes %d, level %+.1f dB\n", names[f], seen[f], changed[f], level[f] / std::max (1, seen[f]));
+                check (seen[f] > 4 && changed[f] * 2 > seen[f] && std::abs (level[f] / std::max (1, seen[f])) < 6, std::string ("Break: ") + names[f] + " changes the sound and keeps its level");
+            }
         }
         {
             Params p = base; p.moves[moveRoll] = 100; Engine e (48000); const auto w = wetRun (e, p); int seen = 0, good = 0, onGrid = 0, total = 0;

@@ -459,6 +459,13 @@ void Engine::addMoves (Event& e, const Slice& from, const Slice& target, std::in
         if (chance (36) < 0.5f) e.fade = 0.82f;
     }
     if (e.cuts) e.length = std::min (e.length, (int) room);
+    if (par.breakage > 0)
+    {
+        const float b = clamp01 (par.breakage * 0.01f), worn = 1.0f - e.left;
+        for (std::uint32_t f = 0; f < 4; ++f) if (chance (40 + f) < b * 0.8f) e.faults = (std::uint8_t) (e.faults | (1u << f));
+        e.harm = clamp01 (0.12f + 0.75f * b * b + 0.35f * b * worn);           // gentle at first, then quickly out of hand; worn slices fail worse
+        e.level = from.rms;
+    }
     if (rolls) while (e.piece * 2 > e.length || e.piece * rate > e.sourceLength + 0.05 * sr) e.piece /= 2;
     if (e.cuts)
     {   // stand in for the track at its own level, and be gone by the next protected beat
@@ -484,7 +491,7 @@ std::uint32_t Engine::take() const
         h = (h ^ (std::uint32_t) (e.at * 31 + e.source)) * 16777619u;
         h = (h ^ (std::uint32_t) ((int) e.treatment + (int) std::lround (e.left * 1000.0f) * 7)) * 16777619u;
         h = (h ^ (std::uint32_t) (e.length + e.piece * 8191 + e.semitones * 131 + (int) (e.speedTo * 2) * 17 + (e.reverse ? 5 : 0) + (e.cuts ? 11 : 0))) * 16777619u;
-        h = (h ^ (std::uint32_t) ((int) (e.shrink * 100) * 101 + (int) (e.fade * 100) + (int) (e.pace * 1000) * 10007)) * 16777619u;
+        h = (h ^ (std::uint32_t) ((int) (e.shrink * 100) * 101 + (int) (e.fade * 100) + (int) (e.pace * 1000) * 10007 + e.faults * 7919 + (int) (e.harm * 1000) * 613)) * 16777619u;
     }
     return (h ^ (h >> 16)) & 0xffffu;
 }
@@ -540,6 +547,7 @@ void Engine::startVoice (const Event& e, int skip)
     if (e.treatment == Treatment::silt) cutoff = 220.0 + cutoff * 0.09;
     v->a = (float) (1.0 - std::exp (-2.0 * 3.14159265 * std::min (cutoff, sr * 0.45) / sr));
     v->rate = std::pow (2.0, e.semitones / 12.0) * e.pace;
+    v->waitForStick = (int) std::min (0.18 * sr, length * (0.08 + 0.2 * rnd (e.salt, 0, 50, 0)));   // early enough to hear in a short return
     startPiece (*v, e.piece > 0 ? e.piece : length);
     // a voice always runs from its first sample, so landing in the middle of one sounds the same as playing into it
     float l[256], r[256];
@@ -566,6 +574,20 @@ void Engine::renderVoice (Voice& v, float* l, float* r, float* duckTo, float* un
     const bool crumble = e.treatment == Treatment::crumble && ! v.preview, clean = e.treatment == Treatment::clean || v.preview;
     const float hole = clean ? 0.0f : std::min (0.86f, (1.0f - e.left) * 0.72f + (crumble ? 0.26f : 0.0f));
     auto open = [&] (int g) { return g < 0 || rnd (salt, g, 7, 0) >= hole ? 1.0f : 0.0f; };
+
+    const bool stall = ! v.preview && (e.faults & faultStall), rot = ! v.preview && (e.faults & faultRot), stick = ! v.preview && (e.faults & faultStick), tear = ! v.preview && (e.faults & faultTear);
+    const int stretch = (int) std::min (0.18 * sr, std::max (0.025 * sr, v.length * (0.12 + 0.14 * rnd (salt, 0, 51, 0)))), packet = (int) (sr * (0.012 + 0.03 * rnd (salt, 0, 52, 0)));
+    const int stuckBand = std::min (2, (int) (rnd (salt, 0, 53, 0) * 3.0f)); const double readable = e.readable > 0 ? e.readable : e.sourceLength + 0.1 * sr;
+    const float glide = (float) (1.0 - std::exp (-1.0 / (0.012 * sr))), splitLow = (float) (1.0 - std::exp (-2.0 * 3.14159265 * 350.0 / sr)), splitHigh = (float) (1.0 - std::exp (-2.0 * 3.14159265 * 2600.0 / sr));
+    float drift[3], turn[3], creep[3];
+    for (int b = 0; b < 3; ++b)
+    {
+        const auto B = (std::int64_t) b;
+        drift[b] = (float) sr * 0.03f * e.harm * (0.3f + 0.7f * rnd (salt, B, 54, 0)); turn[b] = 6.2831853f * (0.6f + 5.0f * rnd (salt, B, 55, 0)) / (float) sr;
+        creep[b] = (rnd (salt, B, 56, 0) - 0.65f) * 0.5f * e.harm;             // more often behind than ahead
+    }
+    auto lost = [&] (int p) { return p > 0 && rnd (salt, p, 57, 0) < 0.35f * e.harm; };
+    int packetNow = -1, back = 0, hold = 1; float steps = 0;
 
     int grain = -1; float now = 1, before = 1; double shift = 0;
     for (int i = 0; i < n && v.on; ++i, ++v.n)
@@ -595,18 +617,65 @@ void Engine::renderVoice (Voice& v, float* l, float* r, float* duckTo, float* un
         }
         else env *= before + (now - before) * std::min (1.0f, (float) in / (float) edge);
         p = std::max (0.0, p);
-        ++v.in; v.phase += v.rate * (1.0 + (e.speedTo - 1.0) * u);
-
-        if (p >= (e.readable > 0 ? e.readable : e.sourceLength + 0.1 * sr)) env = 0;
-        const auto p0 = (std::int64_t) p; const auto f = (float) (p - (double) p0); const auto at = e.source + p0;
-        auto read = [&] (int c)
+        if (stall)
         {
+            const int s = v.n / stretch; auto sags = [&] (int j) { return j == 1 || (j > 1 && rnd (salt, j, 58, 0) < 0.25f + 0.5f * e.harm); }; const bool sag = sags (s), was = sags (s - 1);
+            const float to = sag ? (1.0f - e.harm) * 0.7f * rnd (salt, s, 59, 0) : was ? 1.0f + 0.5f * e.harm : 1.0f;                  // after a sag it hurries
+            v.speed += glide * (to - v.speed);
+        }
+        ++v.in; v.phase += v.rate * v.speed * (1.0 + (e.speedTo - 1.0) * u);
+        if (rot && v.n / packet != packetNow)
+        {
+            packetNow = v.n / packet; back = 0; while (lost (packetNow - back)) ++back;                                                 // a lost packet plays the last good one
+            hold = 1 + (int) (rnd (salt, packetNow, 60, 0) * 26.0f * e.harm * (float) k);
+            steps = std::pow (2.0f, 9.0f - 7.0f * e.harm * rnd (salt, packetNow, 61, 0)) / std::max (1.0e-4f, e.level * 4.0f);
+        }
+        if (back > 0) p = std::max (0.0, p - (e.reverse ? -1.0 : 1.0) * back * packet * v.rate);
+
+        if (p >= readable) env = 0;
+        auto read = [&] (double from, int c)
+        {
+            if (from >= readable) return 0.0f;
+            const auto p0 = (std::int64_t) from; const auto f = (float) (from - (double) p0); const auto at = e.source + p0;
             const float x0 = tapeAt (at, c); if (f <= 0) return x0;
             const float xm = tapeAt (at - 1, c), x1 = tapeAt (at + 1, c), x2 = tapeAt (at + 2, c);
             const float c1 = 0.5f * (x1 - xm), c2 = xm - 2.5f * x0 + 2.0f * x1 - 0.5f * x2, c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
             return ((c3 * f + c2) * f + c1) * f + x0;
         };
-        float a = read (0), b = read (1);
+        float a = 0, b = 0;
+        if (! tear && ! stick) { a = read (p, 0); b = read (p, 1); }
+        else
+        {
+            double where[3] = { p, p, p }; float loud = 1;
+            if (tear) for (int j = 0; j < 3; ++j) where[j] = std::max (0.0, p + drift[j] * std::sin (turn[j] * (float) v.n) + creep[j] * (float) v.n);
+            if (stick && --v.waitForStick < 0)
+            {
+                if (v.stuckLength > 0 && v.stuckN >= v.stuckLength)
+                {
+                    v.stuckN = 0; ++v.stuckTurn;
+                    if (rnd (salt, v.stuckTurn, 62, 0) < 0.22f - 0.16f * e.harm) { v.stuckLength = 0; v.waitForStick = (int) (sr * (0.04 + 0.25 * rnd (salt, v.stuckTurn, 63, 0))); }   // it lets go, for now
+                }
+                else if (v.stuckLength == 0) { v.stuckAt = where[stuckBand]; v.stuckLength = (int) (sr * (0.009 + 0.06 * rnd (salt, v.stuckTurn, 64, 0))); v.stuckN = 0; }
+                if (v.stuckLength > 0)
+                {
+                    where[stuckBand] = std::max (0.0, v.stuckAt - (v.stuckLength - v.stuckN) * v.rate);                                // the fragment it has just played, so it is always there
+                    loud = std::min (1.0f, (float) std::min (v.stuckN, v.stuckLength - v.stuckN) / (0.0012f * (float) sr)); ++v.stuckN;
+                }
+            }
+            for (int c = 0; c < 2; ++c)
+            {
+                const float x0 = read (where[0], c), x1 = read (where[1], c), x2 = read (where[2], c);
+                auto* lo = v.bandLow[c]; auto* hi = v.bandHigh[c];
+                lo[0] += splitLow * (x0 - lo[0]); lo[1] += splitLow * (x1 - lo[1]); hi[0] += splitHigh * (x1 - hi[0]); hi[1] += splitHigh * (x2 - hi[1]);
+                float band[3] = { lo[0], hi[0] - lo[1], x2 - hi[1] }; if (stick && v.stuckLength > 0) band[stuckBand] *= loud;
+                (c ? b : a) = band[0] + band[1] + band[2];
+            }
+        }
+        if (rot)
+        {
+            if (--v.held <= 0) { v.held = hold; v.heldL = std::round (a * steps) / steps; v.heldR = std::round (b * steps) / steps; }
+            a = v.heldL; b = v.heldR;
+        }
         if (! v.preview)
         {
             v.lpL += v.a * (a - v.lpL); v.lp2L += v.a * (v.lpL - v.lp2L); v.lpR += v.a * (b - v.lpR); v.lp2R += v.a * (v.lpR - v.lp2R);
