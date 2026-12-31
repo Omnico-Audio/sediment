@@ -6,6 +6,7 @@ First build.
 
 - Remembers up to 20 minutes of the song, filed by song position, and can return slices from the last 0:30 to 3:00.
 - Four treatments (Crumble, Silt, Drag, Shear) and two arcs (Rise, Tide).
+- Five moves that stack on the treatments, borrowed from PLEIADIC and fitted to a song-long memory: Roll, Reverse, Pitch, Speed and Cut in.
 - Two timings: Grid, on the DAW's sixteenths, and Follow, on the track's own attacks.
 - Loops, jumps and exports give the same returns once the song has been heard.
 - Locked slices, protected beats, seeds and a take code.

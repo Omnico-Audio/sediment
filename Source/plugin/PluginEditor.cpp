@@ -230,12 +230,15 @@ void Rings::paint (juce::Graphics& g)
     }
     if (last != nullptr)
     {
-        const bool right = lastAt.x > cx, low = lastAt.y > cy; const float x = right ? 748.0f - 220 : 2.0f, y = low ? 712.0f : 0.0f;
-        const juce::Point<float> from (right ? 690.0f : 60.0f, low ? 708.0f : 42.0f); const auto j = right ? juce::Justification::right : juce::Justification::left; const float al = std::min (1.0f, lastAlpha * 1.6f);
+        const bool right = lastAt.x > cx, low = lastAt.y > cy; const float x = right ? 748.0f - 220 : 2.0f, y = low ? 696.0f : 0.0f;
+        const juce::Point<float> from (right ? 690.0f : 60.0f, low ? 692.0f : 58.0f); const auto j = right ? juce::Justification::right : juce::Justification::left; const float al = std::min (1.0f, lastAlpha * 1.6f);
         g.setColour (look::ink2.withAlpha (al)); g.drawLine ({ from, from + (lastAt - from) * 0.82f }, 1.0f);
-        const char* const names[] = { "crumble", "silt", "drag", "shear" };
+        const char* const names[] = { "crumble", "silt", "drag", "shear", "clean" };
+        juce::StringArray did; if (last->piece > 0 && last->treatment != Treatment::shear) did.add ("rolled"); if (last->reverse) did.add ("reversed");
+        if (last->semitones != 0) did.add ((last->semitones > 0 ? "up " : "down ") + juce::String (std::abs (last->semitones))); if (last->speedTo != 1.0f) did.add (last->speedTo < 1 ? "stopping" : "speeding up"); if (last->cuts) did.add ("cut in");
         text (g, "from " + look::time ((double) last->source / snap->sampleRate), x, y, 220, look::ink.withAlpha (al), 14, j);
         text (g, juce::String (names[(int) last->treatment]) + ", " + juce::String (juce::roundToInt (last->left * 100)) + "% left", x, y + 17, 220, look::mute.withAlpha (al), 13, j);
+        text (g, did.joinIntoString (", "), right ? x - 100 : x, y + 34, 320, look::mute.withAlpha (al), 13, j);
     }
     if (snap->slices.empty())
         text (g, proc.standalone() ? "Open a track, or drop one here" : "Play the song from the start", 0, cy - R / 2, 750, look::mute, 15, juce::Justification::centred);
@@ -321,6 +324,11 @@ SedimentEditor::SedimentEditor (SedimentProcessor& p)
     bar (bars, "mix", "MIX", "Up to the middle, returns are added to the track. Past it, the track fades out");
     bar (treats, "crumble", "CRUMBLE", "Drops grains out of the slice and shuffles them"); bar (treats, "silt", "SILT", "Dulls the slice, as if heard through mud");
     bar (treats, "drag", "DRAG", "Slows the slice and lowers its pitch"); bar (treats, "shear", "SHEAR", "Repeats its attack in a short stutter");
+    bar (moves, "roll", "ROLL", "How many returns repeat in short pieces, in time, sometimes faster and faster. Shear already repeats, so it never rolls");
+    bar (moves, "reverse", "REVERSE", "How many returns play backwards and arrive at their attack");
+    bar (moves, "pitch", "PITCH", "How many returns move to the note playing now, or by an octave when there is no clear note. Drag has its own pitch");
+    bar (moves, "speed", "SPEED", "How many returns slow to a stop like tape, or speed up");
+    bar (moves, "cut", "CUT IN", "How many returns take the track's place for a moment. The rest play along with it. In Grid, the track is always back for a protected beat");
     arcLength = std::make_unique<Bar> (p.apvts, "arclength", "ARC LENGTH", "From one to ten minutes"); add (*arcLength);
     for (auto* b : { &listen, &openFile, &save, &newSeed, &rise, &tide, &grid, &follow, &hear, &lock, &forget }) add (*b);
     add (seed); seed.setEditable (true); seed.setFont (look::font (15)); seed.setColour (juce::Label::textColourId, look::ink); seed.setColour (juce::Label::textWhenEditingColourId, look::ink);
@@ -355,9 +363,10 @@ void SedimentEditor::place()
     rings.setBounds (34, 74, 750, 750); const int x = 834, w = 372; int y = 80;
     for (auto* b : bars) { b->setBounds (x, y, w, 40); y += 50; }
     y += 14; for (int i = 0; i < 4; ++i) treats[i]->setBounds (x + (i % 2) * 198, y + (i / 2) * 48, 174, 40);
-    y += 98; protect.setBounds (x, y, w, 40); y += 62;
+    y += 96; for (int i = 0; i < 5; ++i) moves[i]->setBounds (x + (i % 3) * 128, y + (i / 3) * 48, i == 4 ? 244 : 116, 40);
+    y += 98; protect.setBounds (x, y, w, 40); y += 56;
     const int bw = 66; rise.setBounds (x + 60, y, bw, 28); tide.setBounds (x + 60 + bw, y, bw, 28); grid.setBounds (x + 250, y - 0, 58, 28); follow.setBounds (x + 306, y, 72, 28);
-    y += 36; arcLength->setBounds (x, y, w, 40); y += 54; arc.setBounds (x, y, w, 190);
+    y += 34; arcLength->setBounds (x, y, w, 40); y += 48; arc.setBounds (x, y, w, 824 - y);
     int bx = 150; listen.setBounds (bx, 14, 92, 32); bx += 94; openFile.setBounds (bx, 14, 112, 32); bx += 116; save.setBounds (bx, 14, 120, 32);
     seed.setBounds (948, 18, 48, 24); newSeed.setBounds (1008, 14, 92, 32); hear.setBounds (34, 848, 56, 32); lock.setBounds (90, 848, 72, 32); forget.setBounds (150, 14, 220, 32);
 }
@@ -405,7 +414,7 @@ void SedimentEditor::paintPage (juce::Graphics& g)
     g.fillAll (look::bg); text (g, "SEDIMENT", 34, 19, 100, look::ink, 17, juce::Justification::left, true); text (g, juce::String (JucePlugin_VersionString).upToLastOccurrenceOf (".", false, false), 114, 21, 40, look::mute, 12);
     const float x = proc.standalone() ? 490.0f : 390.0f; text (g, timeText, x, 16, 60, look::ink, 20); text (g, barText, x + 62, 21, 90, look::mute, 13); text (g, returnsText, x + 160, 21, 170, look::mute, 13);
     text (g, "SEED", 912, 22, 40, look::mute, 12); text (g, "TAKE", 1118, 22, 40, look::mute, 12); text (g, takeText, 1158, 19, 60, look::ink, 16);
-    g.setColour (look::line); g.fillRect (834.0f, 336.0f, 372.0f, 1.0f); g.fillRect (834.0f, 492.0f, 372.0f, 1.0f);
+    g.setColour (look::line); g.fillRect (834.0f, 336.0f, 372.0f, 1.0f); g.fillRect (834.0f, (float) protect.getBottom() + 8, 372.0f, 1.0f);
     text (g, "ARC", 834, (float) rise.getY() + 5, 40, look::mute, 12); text (g, "TIMING", 1034, (float) rise.getY() + 5, 60, look::mute, 12);
     text (g, infoText, lock.isVisible() ? 172.0f : 34.0f, 855, 1170, lock.isVisible() || sayTicks > 0 ? look::ink : look::mute, 13);
 }

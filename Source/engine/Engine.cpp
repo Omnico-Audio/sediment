@@ -46,7 +46,7 @@ Engine::Engine (double sampleRate)
     segs.resize ((size_t) lat + 8);
     segs[0] = { -1, lat, false }; segCount = 1;
     delayL.assign ((size_t) lat, 0.0f); delayR.assign ((size_t) lat, 0.0f);
-    wetL.assign (1024, 0.0f); wetR.assign (1024, 0.0f);
+    wetL.assign (1024, 0.0f); wetR.assign (1024, 0.0f); duck.assign (1024, 1.0f);
     for (auto& r : lockRequests) r.store (0);
     topUp();
 }
@@ -344,8 +344,12 @@ void Engine::planTo (std::int64_t end)
         for (; i < st.size() && st[i].at < end; ++i)
         {
             if ((par.protectedSteps >> st[i].inBar) & 1u) continue;
+            const double unit = i > 0 && st[i].bar == st[i - 1].bar + 1 ? (double) (st[i].at - st[i - 1].at) : 0.125 * sr;
+            int bar = 16;                                                      // steps in a bar, from the last barline
+            for (size_t b = i; b > 0 && i - b < 32; --b) if (st[b].inBar < st[b - 1].inBar) { bar = st[b - 1].inBar + 1; break; }
+            int free = 1; while (free < 4 && ! ((par.protectedSteps >> ((st[i].inBar + free) % bar)) & 1u)) ++free;
             const int j = firstSliceAtOrAfter (st[i].at + slop / 2) - 1;       // the sound playing on this step
-            if (j >= 0 && st[i].at - sl[(size_t) j].start < (std::int64_t) (2.0 * sr)) planOne (st[i].at, st[i].bar, 0, &sl[(size_t) j]);
+            if (j >= 0 && st[i].at - sl[(size_t) j].start < (std::int64_t) (2.0 * sr)) planOne (st[i].at, st[i].bar, 0, &sl[(size_t) j], unit, unit * free);
         }
     }
     else
@@ -354,18 +358,20 @@ void Engine::planTo (std::int64_t end)
         for (auto i = (size_t) firstSliceAtOrAfter (planned - (std::int64_t) (1.6 * sr)); i < sl.size() && sl[i].start < end; ++i)
         {
             const auto a = sl[i].start;
-            if (a >= planned) planOne (a, (std::int32_t) (a & 0x7fffffff), 1, &sl[i]);
+            const auto gap = i > 0 ? a - sl[i - 1].start : (std::int64_t) (0.25 * sr), half = a + gap / 2;
+            const double room = std::min (1.0 * sr, std::max (0.08 * sr, (double) gap));
+            double unit = room; while (unit > 0.24 * sr) unit *= 0.5;          // the track's own pace, without a tempo
+            if (a >= planned) planOne (a, (std::int32_t) (a & 0x7fffffff), 1, &sl[i], unit, room);
             if (i == 0) continue;
-            const auto gap = a - sl[i - 1].start, half = a + gap / 2;
             if (gap < (std::int64_t) (0.16 * sr) || gap > (std::int64_t) (1.5 * sr) || half < planned || half >= end) continue;
             if (i + 1 < sl.size() && sl[i + 1].start <= half) continue;
-            planOne (half, (std::int32_t) (half & 0x7fffffff), 2, &sl[i]);
+            planOne (half, (std::int32_t) (half & 0x7fffffff), 2, &sl[i], unit, room * 0.5);
         }
     }
     planned = end;
 }
 
-void Engine::planOne (std::int64_t at, std::int32_t keyA, std::int32_t keyB, const Slice* target)
+void Engine::planOne (std::int64_t at, std::int32_t keyA, std::int32_t keyB, const Slice* target, double unit, double room)
 {
     const float amount = arcAt (at) * par.often * 0.01f; const auto seed = (std::uint32_t) par.seed;
     if (amount < 0.01f || rnd (keyA, keyB, 1, seed) > amount * 0.72f || (int) ev.size() >= maxEvents) return;
@@ -395,19 +401,69 @@ void Engine::planOne (std::int64_t at, std::int32_t keyA, std::int32_t keyB, con
     if (best == nullptr) return;
 
     float total = 0; for (auto w : par.treat) total += w;
-    float r = rnd (keyA, keyB, 4, seed) * total; int t = 0;
+    float r = rnd (keyA, keyB, 4, seed) * total; int t = total > 0 ? 0 : (int) Treatment::clean;
     while (t < 3 && r > par.treat[(size_t) t]) { r -= par.treat[(size_t) t]; ++t; }
 
     Event e;
     e.at = at; e.source = best->start; e.left = best->left; e.treatment = (Treatment) t;
     const auto next = (size_t) (best - sl.data()) + 1;
-    const auto room = next < sl.size() ? sl[next].start - best->start : (std::int64_t) (maxSliceSeconds * sr);
-    e.sourceLength = (int) std::min<std::int64_t> ((std::int64_t) (maxSliceSeconds * sr), std::max<std::int64_t> ((std::int64_t) (0.09 * sr), room));
+    const auto toNext = next < sl.size() ? sl[next].start - best->start : (std::int64_t) (maxSliceSeconds * sr);
+    e.sourceLength = (int) std::min<std::int64_t> ((std::int64_t) (maxSliceSeconds * sr), std::max<std::int64_t> ((std::int64_t) (0.09 * sr), toNext));
     e.gain = std::min (2.5f, std::max (0.15f, std::pow (level / std::max (1.0e-5f, best->rms), 0.85f))) * (0.45f + 0.55f * best->left);
     e.pan = (rnd (keyA, keyB, 5, seed) - 0.5f) * 0.8f;
     e.salt = (std::uint32_t) (rnd (keyA, keyB, 6, seed) * 16777216.0f);
+    addMoves (e, *best, *target, keyA, keyB, unit, room);
     if (! best->locked) best->left *= 1.0f - par.erosion * 0.01f * 0.62f;
     ev.push_back (e);
+}
+
+/* The moves: each is a chance of its own, so a return can be rolled, reversed and slowed at once (an idea from PLEIADIC).
+   They change how a slice is played, never which slice returns or when. */
+void Engine::addMoves (Event& e, const Slice& from, const Slice& target, std::int32_t keyA, std::int32_t keyB, double unit, double room) const
+{
+    const auto seed = (std::uint32_t) par.seed;
+    auto chance = [&] (std::uint32_t id) { return rnd (keyA, keyB, id, seed); };
+    auto takes = [&] (int m) { return chance (20u + (std::uint32_t) m) < par.moves[(size_t) m] * 0.01f; };
+    const bool shear = e.treatment == Treatment::shear, drag = e.treatment == Treatment::drag;
+
+    e.reverse = takes (moveReverse);
+    e.cuts = chance (30) < par.cut * 0.01f;
+    if (takes (movePitch) && ! drag)
+    {
+        if (from.tonal > 0.5f && target.tonal > 0.5f && from.hz > 0 && target.hz > 0)
+        {   // to the note playing now, the short way round
+            e.semitones = (int) std::lround (12.0 * std::log2 (target.hz / from.hz));
+            while (e.semitones > 6) e.semitones -= 12;
+            while (e.semitones < -6) e.semitones += 12;
+        }
+        else e.semitones = chance (31) < 0.6f ? -12 : 12;                       // no clear note: octaves are never out of key
+    }
+    if (takes (moveSpeed)) e.speedTo = chance (32) < 0.6f || e.semitones > 0 ? 0.0f : 2.0f;
+
+    const double rate = std::pow (2.0, e.semitones / 12.0), cap = maxVoiceSeconds * sr;
+    if (shear) { e.piece = (int) (sr * (0.045 + 0.05 * rnd (e.salt, 0, 11, 0))); e.length = e.piece * 6; }
+    else if (drag) e.length = (int) std::min (cap, e.sourceLength * 1.7);
+    else e.length = (int) std::min (cap, e.sourceLength / (rate * (e.speedTo > 1 ? 1.5 : 1.0)));
+
+    const bool rolls = takes (moveRoll) && ! shear;                             // Shear is a roll already
+    if (rolls)
+    {
+        e.length = (int) std::min (cap, unit * (2 + (int) (chance (33) * 2.999f)));
+        const double part[] = { 1.0, 0.5, 2.0 / 3.0, 1.0 / 3.0, 0.25 };
+        e.piece = (int) (unit * part[(int) (chance (34) * 4.999f)]);
+        if (chance (35) < 0.45f) e.shrink = 0.8f;
+        if (chance (36) < 0.5f) e.fade = 0.82f;
+    }
+    if (e.cuts) e.length = std::min (e.length, (int) room);
+    if (rolls) while (e.piece * 2 > e.length || e.piece * rate > e.sourceLength + 0.05 * sr) e.piece /= 2;
+    if (e.cuts)
+    {   // stand in for the track at its own level, and be gone by the next protected beat
+        const int used = std::max (1, std::min (e.sourceLength, e.piece > 0 && ! shear ? std::min (e.piece, e.length) : shear ? e.piece : e.length));
+        float power = 0; int hops = 0;
+        for (auto h = e.source / H; h <= std::min<std::int64_t> (maxHops - 1, (e.source + used) / H); ++h) { power += energy[(size_t) h]; ++hops; }
+        const float lost = e.treatment == Treatment::silt ? 2.0f : e.treatment == Treatment::crumble ? 1.35f : 1.0f;    // what the treatment takes away
+        e.gain = std::min (4.0f, std::max (0.15f, lost * levelAt (e.at) / std::sqrt (power / (float) std::max (1, hops) + 1.0e-10f)));
+    }
 }
 
 void Engine::planAll (const Params& p)
@@ -423,6 +479,8 @@ std::uint32_t Engine::take() const
     {
         h = (h ^ (std::uint32_t) (e.at * 31 + e.source)) * 16777619u;
         h = (h ^ (std::uint32_t) ((int) e.treatment + (int) std::lround (e.left * 1000.0f) * 7)) * 16777619u;
+        h = (h ^ (std::uint32_t) (e.length + e.piece * 8191 + e.semitones * 131 + (int) (e.speedTo * 2) * 17 + (e.reverse ? 5 : 0) + (e.cuts ? 11 : 0))) * 16777619u;
+        h = (h ^ (std::uint32_t) ((int) (e.shrink * 100) * 101 + (int) (e.fade * 100))) * 16777619u;
     }
     return (h ^ (h >> 16)) & 0xffffu;
 }
@@ -464,12 +522,7 @@ void Engine::applyLocks()
 }
 
 //======================================================================================= sound
-int Engine::voiceLength (const Event& e) const
-{
-    if (e.treatment == Treatment::drag) return (int) std::min (maxVoiceSeconds * sr, e.sourceLength * 1.7);
-    if (e.treatment == Treatment::shear) return (int) (sr * (0.045 + 0.05 * rnd (e.salt, 0, 11, 0))) * 6;
-    return e.sourceLength;
-}
+int Engine::voiceLength (const Event& e) const { return e.length > 0 ? e.length : e.sourceLength; }
 
 void Engine::startVoice (const Event& e, int skip)
 {
@@ -482,50 +535,74 @@ void Engine::startVoice (const Event& e, int skip)
     double cutoff = 320.0 + 17000.0 * std::pow ((double) e.left, 1.7);
     if (e.treatment == Treatment::silt) cutoff = 220.0 + cutoff * 0.09;
     v->a = (float) (1.0 - std::exp (-2.0 * 3.14159265 * std::min (cutoff, sr * 0.45) / sr));
+    v->rate = std::pow (2.0, e.semitones / 12.0);
+    startPiece (*v, e.piece > 0 ? e.piece : length);
     // a voice always runs from its first sample, so landing in the middle of one sounds the same as playing into it
     float l[256], r[256];
-    while (skip > 0) { const int m = std::min (skip, 256); std::memset (l, 0, sizeof l); std::memset (r, 0, sizeof r); renderVoice (*v, l, r, m); skip -= m; }
+    while (skip > 0) { const int m = std::min (skip, 256); std::memset (l, 0, sizeof l); std::memset (r, 0, sizeof r); renderVoice (*v, l, r, nullptr, m); skip -= m; }
 }
 
-void Engine::renderVoice (Voice& v, float* l, float* r, int n)
+/* The next repeat, or the whole return if it plays once. */
+void Engine::startPiece (Voice& v, int length) const
+{
+    v.in = 0; v.phase = 0; v.piece = std::max ((int) (0.012 * sr), length);
+    if (! v.e.reverse) return;
+    // how much of the slice it will get through, so that a reversed one arrives at the attack as it ends
+    const double L = v.length, from = v.n, to = std::min (L, (double) (v.n + v.piece));
+    v.span = v.rate * (to - from + (v.e.speedTo - 1.0) * (to * to - from * from) / (2.0 * L));
+    if (v.e.treatment == Treatment::drag) v.span *= 0.66 - 0.1 * to / L;
+}
+
+void Engine::renderVoice (Voice& v, float* l, float* r, float* duckTo, int n)
 {
     const Event& e = v.e; const auto salt = (std::int64_t) e.salt;
     const float panL = std::min (1.0f, 1.0f - e.pan), panR = std::min (1.0f, 1.0f + e.pan);
-    const int fadeIn = (int) (0.0015 * sr), fadeOut = std::min (v.length / 3, (int) (0.03 * sr));
+    const int fadeIn = (int) (0.0015 * sr), fadeOut = std::min (v.length / 3, (int) ((e.reverse ? 0.003 : e.cuts ? 0.01 : 0.03) * sr));
     const int G = std::max (32, (int) (0.021 * sr)), edge = std::max (8, (int) (0.0025 * sr));
-    const bool crumble = e.treatment == Treatment::crumble && ! v.preview;
-    const float hole = v.preview ? 0.0f : std::min (0.86f, (1.0f - e.left) * 0.72f + (crumble ? 0.26f : 0.0f));
-    const int shear = v.length / 6;
+    const bool crumble = e.treatment == Treatment::crumble && ! v.preview, clean = e.treatment == Treatment::clean || v.preview;
+    const float hole = clean ? 0.0f : std::min (0.86f, (1.0f - e.left) * 0.72f + (crumble ? 0.26f : 0.0f));
     auto open = [&] (int g) { return g < 0 || rnd (salt, g, 7, 0) >= hole ? 1.0f : 0.0f; };
 
-    int grain = -1; float now = 1, before = 1; std::int64_t shift = 0;
+    int grain = -1; float now = 1, before = 1; double shift = 0;
     for (int i = 0; i < n && v.on; ++i, ++v.n)
     {
         if (v.n >= v.length) { v.on = false; break; }
-        const int g = v.n / G, in = v.n % G;
+        const int g = v.n / G, in = v.n % G; const double u = (double) v.n / v.length;
         if (g != grain)
         {
             grain = g; now = open (g); before = open (g - 1);
-            shift = crumble ? (std::int64_t) ((rnd (salt, g, 8, 0) - 0.5f) * (0.03f + 0.16f * (1.0f - e.left)) * (float) sr) : 0;
+            shift = crumble ? std::floor ((rnd (salt, g, 8, 0) - 0.5f) * (0.03f + 0.16f * (1.0f - e.left)) * (float) sr) : 0;
         }
-        double p = v.n; float env = std::min (1.0f, (float) v.n / (float) fadeIn) * std::min (1.0f, (float) (v.length - v.n) / (float) fadeOut);
+        const float whole = std::min (1.0f, (float) v.n / (float) fadeIn) * std::min (1.0f, (float) (v.length - v.n) / (float) fadeOut);
+        if (duckTo != nullptr && e.cuts) duckTo[i] *= 1.0f - whole;
+        float env = whole;
+        if (e.piece > 0)
+        {
+            if (v.in >= v.piece) { v.level *= e.fade; startPiece (v, (int) ((float) v.piece * e.shrink)); }
+            env *= v.level * std::min (1.0f, std::min ((float) v.in / (float) fadeIn, (float) (v.piece - v.in) / (float) edge));
+            if (e.treatment == Treatment::shear) env *= 1.0f - 0.75f * (float) u;
+        }
+        double p = e.treatment == Treatment::drag && ! v.preview ? v.phase * (0.66 - 0.1 * u) : v.phase;
+        if (e.reverse) p = v.span - p;
         if (crumble)
         {
-            p = (double) std::max<std::int64_t> (0, v.n + shift);
+            p += shift;
             env *= now * std::min (1.0f, std::min ((float) in, (float) (G - in)) / (float) edge);
         }
         else env *= before + (now - before) * std::min (1.0f, (float) in / (float) edge);
+        p = std::max (0.0, p);
+        ++v.in; v.phase += v.rate * (1.0 + (e.speedTo - 1.0) * u);
 
-        if (! v.preview && e.treatment == Treatment::drag) { const double u = (double) v.n / v.length; p = v.n * (0.66 - 0.1 * u); }
-        if (! v.preview && e.treatment == Treatment::shear)
-        {
-            const int q = v.n % shear;
-            p = q; env *= std::min (1.0f, std::min ((float) q / (float) fadeIn, (float) (shear - q) / (float) edge)) * (1.0f - 0.75f * (float) v.n / (float) v.length);
-        }
         if (p >= e.sourceLength + 0.1 * sr) env = 0;
-        const auto p0 = (std::int64_t) p; const float f = (float) (p - (double) p0);
-        float a = tapeAt (e.source + p0, 0), b = tapeAt (e.source + p0, 1);
-        if (f > 0) { a += f * (tapeAt (e.source + p0 + 1, 0) - a); b += f * (tapeAt (e.source + p0 + 1, 1) - b); }
+        const auto p0 = (std::int64_t) p; const auto f = (float) (p - (double) p0); const auto at = e.source + p0;
+        auto read = [&] (int c)
+        {
+            const float x0 = tapeAt (at, c); if (f <= 0) return x0;
+            const float xm = tapeAt (at - 1, c), x1 = tapeAt (at + 1, c), x2 = tapeAt (at + 2, c);
+            const float c1 = 0.5f * (x1 - xm), c2 = xm - 2.5f * x0 + 2.0f * x1 - 0.5f * x2, c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
+            return ((c3 * f + c2) * f + c1) * f + x0;
+        };
+        float a = read (0), b = read (1);
         if (! v.preview)
         {
             v.lpL += v.a * (a - v.lpL); v.lp2L += v.a * (v.lpL - v.lp2L); v.lpR += v.a * (b - v.lpR); v.lp2R += v.a * (v.lpR - v.lp2R);
@@ -544,16 +621,16 @@ void Engine::rebuildVoices (std::int64_t position)
     for (; it != ev.end() && it->at < position; ++it) startVoice (*it, (int) (position - it->at));
 }
 
-void Engine::render (std::int64_t position, float* l, float* r, int n)
+void Engine::render (std::int64_t position, float* l, float* r, float* duckTo, int n)
 {
-    for (auto& v : voices) if (v.on) renderVoice (v, l, r, n);
+    for (auto& v : voices) if (v.on) renderVoice (v, l, r, duckTo, n);
     if (position < 0) return;
     auto it = std::lower_bound (ev.begin(), ev.end(), position, [] (const Event& e, std::int64_t v) { return e.at < v; });
     for (; it != ev.end() && it->at < position + n; ++it)
     {
         const int o = (int) (it->at - position);
         startVoice (*it, 0);
-        for (auto& v : voices) if (v.on && v.n == 0 && v.e.at == it->at && ! v.preview) { renderVoice (v, l + o, r + o, n - o); break; }
+        for (auto& v : voices) if (v.on && v.n == 0 && v.e.at == it->at && ! v.preview) { renderVoice (v, l + o, r + o, duckTo + o, n - o); break; }
     }
 }
 
@@ -598,17 +675,17 @@ void Engine::process (float* left, float* right, int total, const Transport& t, 
             if (segCount > 0 && last.playing == rolling && (! rolling || last.position + last.length == position)) last.length += n;
             else segs[(size_t) ((segHead + segCount++) % (int) segs.size())] = { rolling ? position : -1, n, rolling };
         }
-        std::fill (wetL.begin(), wetL.end(), 0.0f); std::fill (wetR.begin(), wetR.end(), 0.0f);
+        std::fill (wetL.begin(), wetL.end(), 0.0f); std::fill (wetR.begin(), wetR.end(), 0.0f); std::fill (duck.begin(), duck.end(), 1.0f);
         for (int o = 0; o < n;)
         {
             auto& s = segs[(size_t) segHead]; const int m = std::min (n - o, s.length);
             if (s.playing)
             {
                 if (s.position != outPosition || ! outPlaying) rebuildVoices (s.position);
-                render (s.position, wetL.data() + o, wetR.data() + o, m);
+                render (s.position, wetL.data() + o, wetR.data() + o, duck.data() + o, m);
                 s.position += m; outPosition = s.position;
             }
-            else render (-1, wetL.data() + o, wetR.data() + o, m);              // stopped: let what is sounding finish
+            else render (-1, wetL.data() + o, wetR.data() + o, duck.data() + o, m);              // stopped: let what is sounding finish
             outPlaying = s.playing;
             s.length -= m; o += m;
             if (s.length == 0 && segCount > 1) { segHead = (segHead + 1) % (int) segs.size(); --segCount; }
@@ -619,7 +696,8 @@ void Engine::process (float* left, float* right, int total, const Transport& t, 
             delayL[d] = l[i]; delayR[d] = r[i]; delayPos = delayPos + 1 == lat ? 0 : delayPos + 1;
             mixNow += mixStep;
             const float dry = mixNow <= 0.5f ? 1.0f : 2.0f * (1.0f - mixNow), wet = mixNow >= 0.5f ? 1.0f : 2.0f * mixNow;
-            l[i] = dl * dry + softClip (wetL[(size_t) i]) * wet; r[i] = dr * dry + softClip (wetR[(size_t) i]) * wet;
+            const float kept = dry * (1.0f - wet * (1.0f - duck[(size_t) i]));       // a cut takes the track away as far as returns are turned up
+            l[i] = dl * kept + softClip (wetL[(size_t) i]) * wet; r[i] = dr * kept + softClip (wetR[(size_t) i]) * wet;
         }
         done += n;
     }

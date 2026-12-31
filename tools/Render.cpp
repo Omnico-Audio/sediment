@@ -8,7 +8,7 @@ int main (int argc, char** argv)
 {
     using namespace sediment;
     if (argc < 3) { std::printf ("sediment_render in.wav out.wav [timing=grid|follow bpm=120 mix=50 often=62 erosion=34 recall=72 memory=180 arc=rise|tide arclength=300 seed=1234\n"
-                                 "                                crumble=60 silt=45 drag=30 shear=25 protect=hexmask wet=1 list=1]\n"); return 1; }
+                                 "                                crumble=60 silt=45 drag=30 shear=25 roll=35 reverse=25 pitch=25 speed=15 cut=40 protect=hexmask wet=1 list=1]\n"); return 1; }
     Wav w; if (! readWav (argv[1], w)) { std::printf ("could not read %s\n", argv[1]); return 1; }
     Params p; double bpm = 120; float mix = 0.5f; bool wetOnly = false, list = false;
     for (int i = 3; i < argc; ++i)
@@ -20,6 +20,7 @@ int main (int argc, char** argv)
         else if (n == "bpm") bpm = x; else if (n == "mix") mix = x * 0.01f; else if (n == "often") p.often = x; else if (n == "erosion") p.erosion = x;
         else if (n == "recall") p.recall = x; else if (n == "memory") p.memorySeconds = x; else if (n == "arclength") p.arcSeconds = x; else if (n == "seed") p.seed = (int) x;
         else if (n == "crumble") p.treat[0] = x; else if (n == "silt") p.treat[1] = x; else if (n == "drag") p.treat[2] = x; else if (n == "shear") p.treat[3] = x;
+        else if (n == "roll") p.moves[0] = x; else if (n == "reverse") p.moves[1] = x; else if (n == "pitch") p.moves[2] = x; else if (n == "speed") p.moves[3] = x; else if (n == "cut") p.cut = x;
         else if (n == "protect") p.protectedSteps = (std::uint32_t) std::strtoul (v.c_str(), nullptr, 16);
         else if (n == "wet") wetOnly = x > 0; else if (n == "list") list = x > 0;
         else { std::printf ("unknown setting %s\n", n.c_str()); return 1; }
@@ -40,8 +41,8 @@ int main (int argc, char** argv)
     if (peak > 0.98f) for (size_t i = 0; i < length; ++i) { out.l[i] *= 0.98f / peak; out.r[i] *= 0.98f / peak; }
     if (! writeWav24 (argv[2], out)) { std::printf ("could not write %s\n", argv[2]); return 1; }
     std::printf ("%zu slices, %zu returns, take %04X, peak before trim %.2f, %.1fx real time\n", engine.slices().size(), engine.events().size(), engine.take(), peak, (double) length / w.rate / secs);
-    const char* const names[] = { "crumble", "silt   ", "drag   ", "shear  " };
-    if (list) for (const auto& e : engine.events()) std::printf ("%8.3f from %8.3f  %s  left %.2f  gain %.2f  len %.2f\n", (double) e.at / w.rate, (double) e.source / w.rate,
-        names[(int) e.treatment], e.left, e.gain, (double) e.sourceLength / w.rate);
+    const char* const names[] = { "crumble", "silt   ", "drag   ", "shear  ", "clean  " };
+    if (list) for (const auto& e : engine.events()) std::printf ("%8.3f from %8.3f  %s  left %.2f  gain %.2f  len %.2f  piece %.3f x%.1f  semis %d  speed %.0f %s%s\n", (double) e.at / w.rate, (double) e.source / w.rate,
+        names[(int) e.treatment], e.left, e.gain, (double) e.length / w.rate, (double) e.piece / w.rate, e.shrink, e.semitones, e.speedTo, e.reverse ? "reverse " : "", e.cuts ? "cut" : "");
     if (list) for (const auto& s : engine.slices()) std::printf ("slice %8.3f bright %.2f pitch %.2f tonal %.2f hz %.0f loud %.2f\n", (double) s.start / w.rate, s.bright, s.pitch, s.tonal, s.hz, s.loud);
 }

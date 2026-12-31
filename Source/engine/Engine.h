@@ -20,7 +20,8 @@ namespace sediment
 
     So a loop, a jump and an export give the same returns, as long as Sediment has heard the song up to that point. */
 
-enum class Treatment { crumble, silt, drag, shear };
+enum class Treatment { crumble, silt, drag, shear, clean };      // clean: all four turned down
+enum { moveRoll, moveReverse, movePitch, moveSpeed };
 enum class Arc { rise, tide };
 enum class Timing { grid, follow };
 
@@ -31,6 +32,8 @@ struct Params
     float erosion = 34.0f;                      // 0..100
     float often = 62.0f;                        // 0..100
     std::array<float, 4> treat { 60, 45, 30, 25 };
+    std::array<float, 4> moves { 35, 25, 25, 15 };                  // chance of each; they stack on the treatment and on each other
+    float cut = 40.0f;                          // chance that a return takes the track's place
     std::uint32_t protectedSteps = 0x1111;      // bit per sixteenth of the bar
     Arc arc = Arc::rise;
     float arcSeconds = 300.0f;                  // 60..600
@@ -40,6 +43,7 @@ struct Params
     bool operator== (const Params& o) const
     {
         return memorySeconds == o.memorySeconds && recall == o.recall && erosion == o.erosion && often == o.often && treat == o.treat
+            && moves == o.moves && cut == o.cut
             && protectedSteps == o.protectedSteps && arc == o.arc && arcSeconds == o.arcSeconds && timing == o.timing && seed == o.seed;
     }
     bool operator!= (const Params& o) const { return ! (*this == o); }
@@ -64,6 +68,12 @@ struct Event
     float gain = 1, pan = 0;
     Treatment treatment = Treatment::crumble;
     std::uint32_t salt = 0;
+    int length = 0;                             // samples it sounds for; 0: as long as its source
+    int piece = 0;                              // rolls: samples before it starts again; 0: played once
+    float shrink = 1, fade = 1;                 // of each repeat against the one before
+    int semitones = 0;
+    float speedTo = 1;                          // speed it ends at: 0 stops like tape, 2 doubles
+    bool reverse = false, cuts = false;
 };
 
 struct Step { std::int64_t at = 0; std::int32_t bar = 0; std::int32_t inBar = 0; };
@@ -146,6 +156,7 @@ private:
     {
         bool on = false; Event e; int n = 0, length = 0; bool preview = false;
         float a = 1, lpL = 0, lpR = 0, lp2L = 0, lp2R = 0;
+        int in = 0, piece = 0; double phase = 0, span = 0, rate = 1; float level = 1;     // of the repeat being played
     };
     struct Segment { std::int64_t position; int length; bool playing; };
 
@@ -169,7 +180,8 @@ private:
     // plan
     void addSteps (const Transport&, std::int64_t position, int n);
     void planTo (std::int64_t end);
-    void planOne (std::int64_t at, std::int32_t keyA, std::int32_t keyB, const Slice* target);
+    void planOne (std::int64_t at, std::int32_t keyA, std::int32_t keyB, const Slice* target, double unit, double room);
+    void addMoves (Event&, const Slice& from, const Slice& target, std::int32_t keyA, std::int32_t keyB, double unit, double room) const;
     float levelAt (std::int64_t) const;
     float arcAt (std::int64_t at) const;
     int firstSliceAtOrAfter (std::int64_t) const;
@@ -177,8 +189,9 @@ private:
     void applyLocks();
 
     // sound
-    void render (std::int64_t position, float* l, float* r, int n);
-    void renderVoice (Voice&, float* l, float* r, int n);
+    void render (std::int64_t position, float* l, float* r, float* duck, int n);
+    void renderVoice (Voice&, float* l, float* r, float* duck, int n);
+    void startPiece (Voice&, int length) const;
     void startVoice (const Event&, int skip);
     int voiceLength (const Event&) const;
     void rebuildVoices (std::int64_t position);
@@ -212,7 +225,7 @@ private:
     std::vector<Segment> segs; int segHead = 0, segCount = 0;
     std::vector<float> delayL, delayR; int delayPos = 0;
     std::int64_t outPosition = -1; bool outPlaying = false;
-    std::vector<float> wetL, wetR;
+    std::vector<float> wetL, wetR, duck;       // duck: how much of the track is left while returns cut in
     float mixNow = -1;
 
     std::atomic<std::int64_t> hearRequest { -1 };

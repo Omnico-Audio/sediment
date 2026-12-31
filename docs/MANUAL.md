@@ -29,6 +29,11 @@ No DAW handy? Open the standalone app, drop a track on it and press Listen. Save
 | How often | How often Sediment steps in at the top of the arc |
 | Mix | Up to 50%, returns are added to the track. Past that, the track fades out |
 | Crumble, Silt, Drag, Shear | How often each treatment is chosen: grains drop out; muffled; slower and lower; a short stutter |
+| Roll | How many returns repeat in short pieces, in time, sometimes faster or quieter with each repeat. Shear already repeats, so it never rolls |
+| Reverse | How many returns play backwards and arrive at their attack |
+| Pitch | How many returns move to the note playing now, or by an octave when there is no clear note. Drag has its own pitch |
+| Speed | How many returns slow to a stop like tape, or speed up |
+| Cut in | How many returns take the track's place for a moment. The rest play along with it. In Grid, the track is always back for a protected beat |
 | Protected beats | Steps where Sediment never steps in (Grid only) |
 | Arc | Rise grows, then stays. Tide swells and drains once per arc |
 | Arc length | 1 to 10 minutes. If the song is shorter than the arc, shorten the arc to hear its top |
@@ -37,6 +42,8 @@ No DAW handy? Open the standalone app, drop a track on it and press Listen. Save
 | Take | A short code for the whole set of returns. Two plays with the same code used the same returns |
 
 Double-click a control to reset it.
+
+**How the two groups work together.** Crumble, Silt, Drag and Shear share out the returns: each return gets one of them. With all four at 0, slices return whole. Roll, Reverse, Pitch, Speed and Cut in are separate chances that stack on top, so one return can be muffled, reversed and cut in at once. They never change which slice returns or when, so you can turn them without losing a take you like. For a sharper glitch, raise Roll and Cut in. For ghosts behind the track, turn Cut in to 0.
 
 ## Reading the rings
 

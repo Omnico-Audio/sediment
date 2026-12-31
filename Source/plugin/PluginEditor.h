@@ -113,7 +113,7 @@ private:
     SedimentProcessor& proc; sediment::Snapshot snap;
     Page page { *this };
     Rings rings; ArcPanel arc; Protect protect;
-    juce::OwnedArray<Bar> bars, treats; std::unique_ptr<Bar> arcLength;
+    juce::OwnedArray<Bar> bars, treats, moves; std::unique_ptr<Bar> arcLength;
     WordButton listen, openFile, save, newSeed, rise, tide, grid, follow, hear, lock, forget;
     juce::Label seed;
     std::unique_ptr<juce::FileChooser> chooser;

@@ -77,13 +77,13 @@ static float difference (const Player& a, const Player& ref, size_t skip, size_t
 
 int main (int argc, char** argv)
 {
-    const std::string part = argc > 1 ? argv[1] : "all";       // grid, follow, rest or all: ctest runs them side by side
+    const std::string part = argc > 1 ? argv[1] : "all";       // grid, follow, moves, rest or all: ctest runs them side by side
     for (const auto timing : { Timing::grid, Timing::follow })
     {
         if (part != "all" && part != (timing == Timing::grid ? "grid" : "follow")) continue;
         const std::string mode = timing == Timing::grid ? "grid: " : "follow: ";
         const Song song = makeSong (48000, 70, 124, 5); const auto end = (std::int64_t) song.l.size();
-        Params p; p.arcSeconds = 60; p.often = 90; p.timing = timing;
+        Params p; p.arcSeconds = 60; p.often = 90; p.timing = timing; p.moves = { 55, 45, 45, 45 }; p.cut = 50;
 
         Engine e1 (48000); Player first (e1, song, p); first.run (0, end, 512);
         const auto take = e1.take(); const auto count = e1.events().size();
@@ -138,6 +138,54 @@ int main (int argc, char** argv)
         Params none = p; none.often = 0; Engine quiet (48000); Player dry (quiet, song, none); dry.mix = 0.0f; dry.run (0, end, 333); float d = 0;
         for (size_t i = 0; i < dry.where.size(); ++i) if (dry.where[i] >= 0) d = std::max (d, std::abs (dry.out[2 * i] - song.l[(size_t) dry.where[i]]));
         check (d == 0.0f, mode + "at Mix 0 the track passes through untouched");
+        std::printf ("\n");
+    }
+    if (part == "all" || part == "moves")
+    {   // each move by itself, on whole slices, against the tape
+        const Song song = makeSong (48000, 70, 124, 5); const auto end = (std::int64_t) song.l.size();
+        Params base; base.arcSeconds = 60; base.often = 90; base.erosion = 0; base.treat = { 0, 0, 0, 0 }; base.moves = { 0, 0, 0, 0 }; base.cut = 0;
+        auto wetRun = [&] (Engine& e, const Params& p) { Player o (e, song, p); o.run (0, end, 512); std::vector<float> w ((size_t) end, 0.0f); for (size_t i = 0; i < o.where.size(); ++i) if (o.where[i] >= 0) w[(size_t) o.where[i]] = o.out[2 * i]; return w; };
+        // events with nothing else sounding over them
+        auto alone = [] (const Engine& e, size_t i) { const auto& v = e.events(); for (size_t j = 0; j < v.size(); ++j) if (j != i && v[j].at < v[i].at + v[i].length && v[j].at + v[j].length > v[i].at) return false; return true; };
+        auto alike = [] (const float* a, const float* b, int n, int step) { double x = 0, y = 0, z = 0; for (int i = 0; i < n; ++i) { x += (double) a[i] * b[i * step]; y += (double) a[i] * a[i]; z += (double) b[i * step] * b[i * step]; } return x / std::sqrt (y * z + 1e-20); };
+
+        Engine plain (48000); wetRun (plain, base); const auto takePlain = plain.take(); bool untouched = true;
+        for (const auto& x : plain.events()) if (x.piece || x.reverse || x.cuts || x.semitones || x.speedTo != 1.0f || x.treatment != Treatment::clean) untouched = false;
+        check (untouched && plain.events().size() > 40, "with everything turned down, slices return whole");
+        {
+            Params p = base; p.moves = { 60, 60, 60, 60 }; p.cut = 60; Engine e (48000); wetRun (e, p); bool same = e.events().size() == plain.events().size(); int stacked = 0;
+            for (size_t i = 0; same && i < e.events().size(); ++i) { const auto& x = e.events()[i]; same = x.at == plain.events()[i].at && x.source == plain.events()[i].source; stacked += (x.piece > 0) + x.reverse + (x.speedTo != 1.0f) > 1; }
+            check (same && stacked > 10 && e.take() != takePlain, "moves change how a slice is played, never which one returns or when, and they stack");
+        }
+        {
+            Params p = base; p.moves[moveReverse] = 100; Engine e (48000); const auto w = wetRun (e, p); int seen = 0, good = 0;
+            for (size_t i = 0; i < e.events().size(); ++i) { const auto& x = e.events()[i]; if (x.at + x.length >= end || ! alone (e, i)) continue; ++seen; const int n = x.length - 400;
+                good += alike (&w[(size_t) x.at + 200], &song.l[(size_t) (x.source + x.length - 200)], n, -1) > 0.85; }
+            std::printf ("reverse: %d of %d\n", good, seen); check (seen > 5 && good * 10 >= seen * 9, "a reversed return is its slice backwards, ending on the attack");
+        }
+        {
+            Params p = base; p.moves[moveRoll] = 100; Engine e (48000); const auto w = wetRun (e, p); int seen = 0, good = 0, onGrid = 0, total = 0;
+            for (size_t i = 0; i < e.events().size(); ++i) { const auto& x = e.events()[i]; ++total; const double steps = x.length / (15.0 / 124 * 48000); onGrid += std::abs (steps - std::round (steps)) < 0.01 && steps < 4.01;
+                if (x.at + x.length >= end || ! alone (e, i) || x.shrink < 1.0f || x.piece < 600) continue; ++seen; good += alike (&w[(size_t) x.at + 100], &w[(size_t) (x.at + x.piece) + 100], x.piece - 250, 1) > 0.95; }
+            std::printf ("roll: %d of %d\n", good, seen); check (seen > 3 && good == seen && onGrid == total, "a roll repeats its attack and lasts whole sixteenths");
+        }
+        {
+            Params p = base; p.moves[movePitch] = 100; Engine e (48000); wetRun (e, p); int notes = 0; bool ok = true;
+            for (const auto& x : e.events()) { const Slice *from = nullptr, *to = nullptr; for (const auto& s : e.slices()) { if (s.start == x.source) from = &s; if (s.start < x.at + 256) to = &s; }
+                if (from->tonal > 0.5f && to->tonal > 0.5f) { ++notes; const double off = 12 * std::log2 (from->hz / to->hz) + x.semitones; ok = ok && std::abs (off - 12 * std::round (off / 12)) < 0.51 && std::abs (x.semitones) <= 6; } else ok = ok && std::abs (x.semitones) == 12; }
+            check (ok && notes > 3, "pitch lands on the note playing now, or moves by an octave");
+        }
+        {
+            Params p = base; p.cut = 100; Engine e (48000), e2 (48000); Player both (e, song, p), only (e2, song, p); both.mix = 0.5f; only.mix = 1.0f; both.run (0, end, 512); only.run (0, end, 512);
+            const size_t lat = (size_t) e.latency(); bool gone = true, back = true;
+            for (const auto& x : e.events()) if (x.at + x.length < end - 4096) { const auto m = (size_t) (x.at + x.length / 2) + lat; if (std::abs (both.out[2 * m] - only.out[2 * m]) > 1e-6f) gone = false; }
+            for (const auto& s : e.steps()) if (s.inBar % 4 == 0 && s.at < end - 4096) { const auto m = (size_t) (s.at + 2) + lat; if (std::abs (both.out[2 * m] - only.out[2 * m] - song.l[(size_t) s.at + 2]) > 1e-6f) back = false; }
+            check (gone, "a return that cuts in takes the track's place"); check (back, "and the track is back in full on every protected beat");
+        }
+        {
+            Params p = base; p.moves[moveSpeed] = 100; Engine e (48000); const auto w = wetRun (e, p); bool finite = true; int stops = 0; for (auto x : w) finite = finite && std::isfinite (x); for (const auto& x : e.events()) stops += x.speedTo == 0.0f;
+            check (finite && stops > 10 && stops < (int) e.events().size(), "speed slows some to a stop and doubles others");
+        }
         std::printf ("\n");
     }
     if (part == "all" || part == "rest") for (double rate : { 44100.0, 88200.0, 96000.0 })
