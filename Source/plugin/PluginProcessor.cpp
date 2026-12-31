@@ -9,8 +9,8 @@ namespace
 juce::CriticalSection idLock;
 std::set<juce::String>& idsInUse() { static std::set<juce::String> ids; return ids; }
 
-enum { pMemory, pRecall, pErosion, pOften, pMix, pCrumble, pSilt, pDrag, pShear, pArc, pArcLength, pTiming, pRoll, pReverse, pPitch, pSpeed, pCut, pWait, pOnly };
-const char* const ids[] = { "memory", "recall", "erosion", "often", "mix", "crumble", "silt", "drag", "shear", "arc", "arclength", "timing", "roll", "reverse", "pitch", "speed", "cut", "wait", "only" };
+enum { pMemory, pRecall, pErosion, pOften, pMix, pCrumble, pSilt, pDrag, pShear, pArc, pArcLength, pTiming, pRoll, pReverse, pPitch, pSpeed, pCut, pWait, pOnly, pSlow };
+const char* const ids[] = { "memory", "recall", "erosion", "often", "mix", "crumble", "silt", "drag", "shear", "arc", "arclength", "timing", "roll", "reverse", "pitch", "speed", "cut", "wait", "only", "slow" };
 } // namespace
 
 struct SedimentProcessor::Keeper final : juce::Thread
@@ -64,6 +64,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SedimentProcessor::layout()
     number ("reverse", "Reverse", 0, 100, 1, 25, percent);
     number ("pitch", "Pitch", 0, 100, 1, 25, percent);
     number ("speed", "Speed", 0, 100, 1, 15, percent);
+    number ("slow", "Slow", 0, 100, 1, 0, [] (float v) { return v < 0.5f ? String ("off") : String (roundToInt (100.0f - 0.8f * v)) + "% speed"; });
     number ("cut", "Cut in", 0, 100, 1, 40, percent);
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "arc", 1 }, "Arc", StringArray { "Rise", "Tide", "Steady" }, 2));
     number ("arclength", "Arc length", 60, 600, 15, 300, time);
@@ -96,7 +97,7 @@ Params SedimentProcessor::params() const
     Params p; auto v = [&] (int i) { return raw[(size_t) i]->load(); };
     p.memorySeconds = v (pMemory); p.waitSeconds = v (pWait); p.recall = v (pRecall); p.erosion = v (pErosion); p.often = v (pOften);
     p.treat = { v (pCrumble), v (pSilt), v (pDrag), v (pShear) };
-    p.moves = { v (pRoll), v (pReverse), v (pPitch), v (pSpeed) }; p.cut = v (pCut);
+    p.moves = { v (pRoll), v (pReverse), v (pPitch), v (pSpeed) }; p.cut = v (pCut); p.slow = v (pSlow);
     p.arc = (Arc) juce::jlimit (0, 2, juce::roundToInt (v (pArc))); p.arcSeconds = v (pArcLength);
     p.timing = v (pTiming) > 0.5f ? Timing::follow : Timing::grid;
     p.seed = (int) std::lround (apvts.getRawParameterValue ("seed")->load());

@@ -68,7 +68,6 @@ private:
     double turns (std::int64_t at) const { return ((double) at - snap->barStart) / snap->barLength; }    // bars from the start of this one
     int ringOf (std::int64_t at) const { return -(int) std::floor (turns (at)); }                       // 0 is the bar being played
     float radius (double age) const;
-    double viewSeconds() const;                 // how much of the past the rings show: closes in on a short piece
     juce::Point<float> point (double turn, float r) const;
     void drawRings();
     double sliceTurns (size_t) const;

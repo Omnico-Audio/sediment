@@ -34,6 +34,7 @@ struct Params
     float often = 62.0f;                        // 0..100
     std::array<float, 4> treat { 60, 45, 30, 25 };
     std::array<float, 4> moves { 35, 25, 25, 15 };                  // chance of each; they stack on the treatment and on each other
+    float slow = 0.0f;                          // 0..100: every return plays slower, lower and longer, down to a fifth of its speed
     float cut = 40.0f;                          // chance that a return takes the track's place
     std::uint32_t protectedSteps = 0x1111;      // bit per sixteenth of the bar
     Arc arc = Arc::rise;
@@ -44,7 +45,7 @@ struct Params
     bool operator== (const Params& o) const
     {
         return memorySeconds == o.memorySeconds && waitSeconds == o.waitSeconds && recall == o.recall && erosion == o.erosion && often == o.often && treat == o.treat
-            && moves == o.moves && cut == o.cut
+            && slow == o.slow && moves == o.moves && cut == o.cut
             && protectedSteps == o.protectedSteps && arc == o.arc && arcSeconds == o.arcSeconds && timing == o.timing && seed == o.seed;
     }
     bool operator!= (const Params& o) const { return ! (*this == o); }
@@ -74,6 +75,7 @@ struct Event
     int piece = 0;                              // rolls: samples before it starts again; 0: played once
     float shrink = 1, fade = 1;                 // of each repeat against the one before
     int semitones = 0;
+    float pace = 1;                             // from Slow: 1 is its own speed, 0.2 the slowest
     float speedTo = 1;                          // speed it ends at: 0 stops like tape, 2 doubles
     bool reverse = false, cuts = false;
 };
@@ -224,7 +226,7 @@ private:
     std::int64_t planned = 0;                   // everything before this is planned
     Params par; bool dirty = true; int sinceReplan = 1 << 20;
 
-    std::array<Voice, 24> voices;
+    std::array<Voice, 48> voices;
     std::vector<Segment> segs; int segHead = 0, segCount = 0;
     std::vector<float> delayL, delayR; int delayPos = 0;
     std::int64_t outPosition = -1; bool outPlaying = false;

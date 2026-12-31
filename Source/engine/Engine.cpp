@@ -10,7 +10,7 @@ namespace
 constexpr int lookAhead = 6;            // frames after an attack before it is accepted
 constexpr int history = 20;             // frames the threshold is measured over
 constexpr double maxSliceSeconds = 1.4;
-constexpr double maxVoiceSeconds = 2.4;
+constexpr double maxVoiceSeconds = 4.0;
 constexpr float sameSample = 1.0e-5f;   // quieter differences than this don't count as new audio
 
 float rnd (std::int64_t a, std::int64_t b, std::uint32_t c, std::uint32_t d)
@@ -442,9 +442,10 @@ void Engine::addMoves (Event& e, const Slice& from, const Slice& target, std::in
     }
     if (takes (moveSpeed)) e.speedTo = chance (32) < 0.6f || e.semitones > 0 ? 0.0f : 2.0f;
 
-    const double rate = std::pow (2.0, e.semitones / 12.0), cap = maxVoiceSeconds * sr;
-    if (shear) { e.piece = (int) (sr * (0.045 + 0.05 * rnd (e.salt, 0, 11, 0))); e.length = e.piece * 6; }
-    else if (drag) e.length = (int) std::min (cap, e.sourceLength * 1.7);
+    e.pace = 1.0f - 0.8f * clamp01 (par.slow * 0.01f);
+    const double rate = std::pow (2.0, e.semitones / 12.0) * e.pace, cap = maxVoiceSeconds * sr;
+    if (shear) { e.piece = (int) (sr * (0.045 + 0.05 * rnd (e.salt, 0, 11, 0)) / e.pace); e.length = e.piece * 6; }
+    else if (drag) e.length = (int) std::min (cap, e.sourceLength * 1.7 / e.pace);
     else e.length = (int) std::min (cap, e.sourceLength / (rate * (e.speedTo > 1 ? 1.5 : 1.0)));
 
     const bool rolls = takes (moveRoll) && ! shear;                             // Shear is a roll already
@@ -454,6 +455,7 @@ void Engine::addMoves (Event& e, const Slice& from, const Slice& target, std::in
         const double part[] = { 1.0, 0.5, 2.0 / 3.0, 1.0 / 3.0, 0.25 };
         e.piece = (int) (unit * part[(int) (chance (34) * 4.999f)]);
         if (chance (35) < 0.45f) e.shrink = 0.8f;
+        if (e.pace < 1.0f) e.shrink = 1.0f + 0.5f * (1.0f - e.pace);          // slowed: the repeats run down instead of up
         if (chance (36) < 0.5f) e.fade = 0.82f;
     }
     if (e.cuts) e.length = std::min (e.length, (int) room);
@@ -461,8 +463,8 @@ void Engine::addMoves (Event& e, const Slice& from, const Slice& target, std::in
     if (e.cuts)
     {   // stand in for the track at its own level, and be gone by the next protected beat
         const int used = std::max (1, std::min (e.sourceLength, e.piece > 0 && ! shear ? std::min (e.piece, e.length) : shear ? e.piece : e.length));
-        float power = 0; int hops = 0;
-        for (auto h = e.source / H; h <= std::min<std::int64_t> (maxHops - 1, (e.source + used) / H); ++h) { power += energy[(size_t) h]; ++hops; }
+        const auto heard = std::max<std::int64_t> (1, (std::int64_t) (used * std::min (1.0, rate))); float power = 0; int hops = 0;
+        for (auto h = e.source / H; h <= std::min<std::int64_t> (maxHops - 1, (e.source + heard) / H); ++h) { power += energy[(size_t) h]; ++hops; }
         const float lost = e.treatment == Treatment::silt ? 2.0f : e.treatment == Treatment::crumble ? 1.35f : 1.0f;    // what the treatment takes away
         e.gain = std::min (4.0f, std::max (0.15f, lost * levelAt (e.at) / std::sqrt (power / (float) std::max (1, hops) + 1.0e-10f)));
     }
@@ -482,7 +484,7 @@ std::uint32_t Engine::take() const
         h = (h ^ (std::uint32_t) (e.at * 31 + e.source)) * 16777619u;
         h = (h ^ (std::uint32_t) ((int) e.treatment + (int) std::lround (e.left * 1000.0f) * 7)) * 16777619u;
         h = (h ^ (std::uint32_t) (e.length + e.piece * 8191 + e.semitones * 131 + (int) (e.speedTo * 2) * 17 + (e.reverse ? 5 : 0) + (e.cuts ? 11 : 0))) * 16777619u;
-        h = (h ^ (std::uint32_t) ((int) (e.shrink * 100) * 101 + (int) (e.fade * 100))) * 16777619u;
+        h = (h ^ (std::uint32_t) ((int) (e.shrink * 100) * 101 + (int) (e.fade * 100) + (int) (e.pace * 1000) * 10007)) * 16777619u;
     }
     return (h ^ (h >> 16)) & 0xffffu;
 }
@@ -537,7 +539,7 @@ void Engine::startVoice (const Event& e, int skip)
     double cutoff = 320.0 + 17000.0 * std::pow ((double) e.left, 1.7);
     if (e.treatment == Treatment::silt) cutoff = 220.0 + cutoff * 0.09;
     v->a = (float) (1.0 - std::exp (-2.0 * 3.14159265 * std::min (cutoff, sr * 0.45) / sr));
-    v->rate = std::pow (2.0, e.semitones / 12.0);
+    v->rate = std::pow (2.0, e.semitones / 12.0) * e.pace;
     startPiece (*v, e.piece > 0 ? e.piece : length);
     // a voice always runs from its first sample, so landing in the middle of one sounds the same as playing into it
     float l[256], r[256];

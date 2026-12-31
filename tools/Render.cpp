@@ -8,7 +8,7 @@ int main (int argc, char** argv)
 {
     using namespace sediment;
     if (argc < 3) { std::printf ("sediment_render in.wav out.wav [timing=grid|follow bpm=120 mix=50 often=62 erosion=34 recall=72 memory=180 wait=0.25 arc=steady|rise|tide arclength=300 seed=1234\n"
-                                 "                                crumble=60 silt=45 drag=30 shear=25 roll=35 reverse=25 pitch=25 speed=15 cut=40 protect=hexmask wet=1 list=1]\n"); return 1; }
+                                 "                                crumble=60 silt=45 drag=30 shear=25 roll=35 reverse=25 pitch=25 speed=15 slow=0 cut=40 protect=hexmask wet=1 list=1]\n"); return 1; }
     Wav w; if (! readWav (argv[1], w)) { std::printf ("could not read %s\n", argv[1]); return 1; }
     Params p; double bpm = 120; float mix = 0.5f; p.arc = Arc::steady; bool wetOnly = false, list = false;
     for (int i = 3; i < argc; ++i)
@@ -20,7 +20,7 @@ int main (int argc, char** argv)
         else if (n == "bpm") bpm = x; else if (n == "mix") mix = x * 0.01f; else if (n == "often") p.often = x; else if (n == "erosion") p.erosion = x;
         else if (n == "recall") p.recall = x; else if (n == "memory") p.memorySeconds = x; else if (n == "arclength") p.arcSeconds = x; else if (n == "seed") p.seed = (int) x;
         else if (n == "crumble") p.treat[0] = x; else if (n == "silt") p.treat[1] = x; else if (n == "drag") p.treat[2] = x; else if (n == "shear") p.treat[3] = x;
-        else if (n == "roll") p.moves[0] = x; else if (n == "reverse") p.moves[1] = x; else if (n == "pitch") p.moves[2] = x; else if (n == "speed") p.moves[3] = x; else if (n == "cut") p.cut = x;
+        else if (n == "roll") p.moves[0] = x; else if (n == "reverse") p.moves[1] = x; else if (n == "pitch") p.moves[2] = x; else if (n == "speed") p.moves[3] = x; else if (n == "cut") p.cut = x; else if (n == "slow") p.slow = x;
         else if (n == "protect") p.protectedSteps = (std::uint32_t) std::strtoul (v.c_str(), nullptr, 16);
         else if (n == "wet") wetOnly = x > 0; else if (n == "list") list = x > 0;
         else { std::printf ("unknown setting %s\n", n.c_str()); return 1; }

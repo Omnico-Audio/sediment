@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # The version is the single source of truth for the plugin's name and IDs, as in the Selecta plugins: while in preview, each
 # major.minor version is its own plugin ("Sediment 0.1") and installs beside the others. One ID is frozen at the first paid release.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
-project(Sediment VERSION 0.1.1 LANGUAGES C CXX)
+project(Sediment VERSION 0.2.0 LANGUAGES C CXX)
 
 set(SD_VERSION_SHORT "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
 set(SD_PRODUCT_NAME "Sediment ${SD_VERSION_SHORT}")

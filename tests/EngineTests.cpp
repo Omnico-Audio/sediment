@@ -83,7 +83,7 @@ int main (int argc, char** argv)
         if (part != "all" && part != (timing == Timing::grid ? "grid" : "follow")) continue;
         const std::string mode = timing == Timing::grid ? "grid: " : "follow: ";
         const Song song = makeSong (48000, 70, 124, 5); const auto end = (std::int64_t) song.l.size();
-        Params p; p.arcSeconds = 60; p.often = 90; p.timing = timing; p.waitSeconds = 0.1f; p.moves = { 55, 45, 45, 45 }; p.cut = 50;
+        Params p; p.arcSeconds = 60; p.often = 90; p.timing = timing; p.waitSeconds = 0.1f; p.slow = timing == Timing::grid ? 70.0f : 0.0f; p.moves = { 55, 45, 45, 45 }; p.cut = 50;
 
         Engine e1 (48000); Player first (e1, song, p); first.run (0, end, 512);
         const auto take = e1.take(); const auto count = e1.events().size();
@@ -162,6 +162,13 @@ int main (int argc, char** argv)
             for (size_t i = 0; i < e.events().size(); ++i) { const auto& x = e.events()[i]; if (x.at + x.length >= end || ! alone (e, i)) continue; ++seen; const int n = x.length - 400;
                 good += alike (&w[(size_t) x.at + 200], &song.l[(size_t) (x.source + x.length - 200)], n, -1) > 0.85; }
             std::printf ("reverse: %d of %d\n", good, seen); check (seen > 5 && good * 10 >= seen * 9, "a reversed return is its slice backwards, ending on the attack");
+        }
+        {
+            Params p = base; p.slow = 62.5f; Engine e (48000); const auto w = wetRun (e, p); int seen = 0, good = 0; bool same = e.events().size() == plain.events().size(), longer = true;      // half speed
+            for (size_t i = 0; i < e.events().size(); ++i) { const auto& x = e.events()[i]; const auto& y = plain.events()[i]; same = same && x.at == y.at && x.source == y.source; longer = longer && x.length >= std::min (192000, 2 * y.length) - 2;
+                if (x.at + x.length >= end || ! alone (e, i)) continue; ++seen; std::vector<float> half; const int n = x.length / 2 - 1000; for (int j = 0; j < n; ++j) half.push_back (w[(size_t) (x.at + 200 + 2 * j)]);
+                good += alike (half.data(), &song.l[(size_t) x.source + 100], n, 1) > 0.9; }
+            std::printf ("slow: %d of %d\n", good, seen); check (same && longer && seen > 3 && good * 10 >= seen * 9, "Slow at half speed plays the same returns at the same moments, half as fast");
         }
         {
             Params p = base; p.moves[moveRoll] = 100; Engine e (48000); const auto w = wetRun (e, p); int seen = 0, good = 0, onGrid = 0, total = 0;

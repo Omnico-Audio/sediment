@@ -1,11 +1,11 @@
-# Sediment 0.1 manual
+# Sediment 0.2 manual
 
 Sediment listens to your song, remembers it, and lets earlier moments surface again later, more worn each time.
 
 ## Install
 
-- **Mac:** copy `Sediment 0.1.vst3` to `~/Library/Audio/Plug-Ins/VST3`. For Logic, copy `Sediment 0.1.component` to `~/Library/Audio/Plug-Ins/Components`. This preview isn't notarised, so macOS may block it: open System Settings, then Privacy & Security, and choose Open Anyway.
-- **Windows:** copy the `Sediment 0.1.vst3` folder to `C:\Program Files\Common Files\VST3`.
+- **Mac:** copy `Sediment 0.2.vst3` to `~/Library/Audio/Plug-Ins/VST3`. For Logic, copy `Sediment 0.2.component` to `~/Library/Audio/Plug-Ins/Components`. This preview isn't notarised, so macOS may block it: open System Settings, then Privacy & Security, and choose Open Anyway.
+- **Windows:** copy the `Sediment 0.2.vst3` folder to `C:\Program Files\Common Files\VST3`.
 
 Then rescan plugins in your DAW.
 
@@ -36,6 +36,7 @@ The IN and OUT meters at the top show sound arriving and leaving. If IN stays em
 | Recall | Right: slices that resemble the sound playing now. Left: its opposite |
 | Erosion | How much a slice loses each time it returns |
 | How often | How often Sediment steps in at the top of the arc |
+| Slow | Plays every return slower, lower and longer, down to a fifth of its speed. Rolls run down instead of speeding up. The track itself keeps its speed. With Cut in at 100%, the track itself seems to break and slow down |
 | Mix | Up to 50%, returns are added to the track. Past that, the track gives way to them while they sound. It never goes silent |
 | Returns only | Leaves the track out, so you hear the returns by themselves |
 | Crumble, Silt, Drag, Shear | How often each treatment is chosen: grains drop out; muffled; slower and lower; a short stutter |

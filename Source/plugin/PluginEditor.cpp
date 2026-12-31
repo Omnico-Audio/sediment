@@ -95,15 +95,9 @@ void Protect::mouseDrag (const juce::MouseEvent& e) { set (e.x * 16 / std::max (
 //======================================================================================= rings
 Rings::Rings (SedimentProcessor& p) : proc (p) { setTitle ("The song as rings"); }
 
-double Rings::viewSeconds() const
-{
-    const double need = std::min ((double) par.memorySeconds, std::max (1.0, (double) snap->heardUntil / snap->sampleRate));
-    for (double v : { 4.0, 8.0, 15.0, 30.0, 60.0, 120.0 }) if (need <= v) return v;
-    return 180.0;
-}
 float Rings::radius (double age) const
 {
-    const double view = viewSeconds() * snap->sampleRate / snap->barLength;
+    const double view = 180.0 * snap->sampleRate / snap->barLength;
     return R - (R - inner) * (float) std::pow (juce::jlimit (0.0, 1.0, age / view), 0.78);
 }
 juce::Point<float> Rings::point (double turn, float r) const
@@ -140,7 +134,7 @@ void Rings::update (const Snapshot& s, const Params& p)
         if (it != s.slices.end() && it->start == e.source) { left[(size_t) (it - s.slices.begin())] *= it->locked ? 0.999f : keep; ++seen; }
     }
     // the rings only change when a bar ends, something returns, or a setting does
-    juce::int64 key = (juce::int64) std::llround (s.barStart / 64) * 31 + seen; for (auto v : { (juce::int64) s.slices.size(), (juce::int64) s.take, (juce::int64) p.memorySeconds, (juce::int64) viewSeconds(), (juce::int64) p.erosion }) key = key * 1000003 + v;
+    juce::int64 key = (juce::int64) std::llround (s.barStart / 64) * 31 + seen; for (auto v : { (juce::int64) s.slices.size(), (juce::int64) s.take, (juce::int64) p.memorySeconds, (juce::int64) p.erosion }) key = key * 1000003 + v;
     for (const auto& x : s.slices) if (x.locked) key = key * 31 + x.start;
     if (key != cacheKey) { cacheKey = key; cache = {}; }
     repaint();
@@ -149,7 +143,7 @@ void Rings::update (const Snapshot& s, const Params& p)
 void Rings::drawRings()
 {
     juce::Graphics g (cache); g.addTransform (juce::AffineTransform::scale (cacheScale));
-    const double memory = par.memorySeconds * snap->sampleRate / snap->barLength, view = viewSeconds() * snap->sampleRate / snap->barLength;
+    const double memory = par.memorySeconds * snap->sampleRate / snap->barLength, view = 180.0 * snap->sampleRate / snap->barLength;
     const int heardBars = std::max (0, -(int) std::floor (turns (0)));
     for (int k = 1; k <= std::min ((int) std::ceil (view), heardBars); ++k)
     {
@@ -176,15 +170,14 @@ void Rings::drawRings()
         }
         if (s.locked) { const auto q = point (from + std::min (0.02, len / 2), (in + out) / 2); g.setColour (look::ink); g.drawEllipse (q.x - 8, q.y - 8, 16, 16, 1.6f); }
     }
-    const double shown = viewSeconds(), every = shown >= 120 ? 30 : shown / 4; auto label = [] (double s) { return s < 60 ? juce::String (juce::roundToInt (s)) + " s" : look::time (s); };
-    for (double s = every; s < shown - 0.5; s += every)
+    for (int s = 30; s < (int) par.memorySeconds; s += 30)
     {
         const float y = cy - radius (s * snap->sampleRate / snap->barLength); g.setColour (look::bg); g.fillRect (cx - 36, y - 7, 34.0f, 14.0f);
-        text (g, label (s), cx - 36, y - 9, 32, look::ink, 11.5f, juce::Justification::right);
+        text (g, look::time (s), cx - 36, y - 9, 32, look::ink, 11.5f, juce::Justification::right);
     }
     if (memory < view - 0.5) { const float r = radius (memory); g.setColour (look::ink); g.drawEllipse (cx - r, cy - r, r * 2, r * 2, 1.0f); }
     g.setColour (look::ink); const float r = inner - 6; g.fillEllipse (cx - r, cy - r, r * 2, r * 2);
-    text (g, label (shown), cx - r, cy - 14, r * 2, look::bg, 15, juce::Justification::centred); text (g, "ago", cx - r, cy + 2, r * 2, look::bg, 12, juce::Justification::centred);
+    text (g, look::time (par.memorySeconds), cx - r, cy - 14, r * 2, look::bg, 15, juce::Justification::centred); text (g, "ago", cx - r, cy + 2, r * 2, look::bg, 12, juce::Justification::centred);
 }
 
 void Rings::paint (juce::Graphics& g)
@@ -257,7 +250,7 @@ void Rings::paint (juce::Graphics& g)
         g.setColour (look::ink2.withAlpha (al)); g.drawLine ({ from, from + (lastAt - from) * 0.82f }, 1.0f);
         const char* const names[] = { "crumble", "silt", "drag", "shear", "clean" };
         juce::StringArray did; if (last->piece > 0 && last->treatment != Treatment::shear) did.add ("rolled"); if (last->reverse) did.add ("reversed");
-        if (last->semitones != 0) did.add ((last->semitones > 0 ? "up " : "down ") + juce::String (std::abs (last->semitones))); if (last->speedTo != 1.0f) did.add (last->speedTo < 1 ? "stopping" : "speeding up"); if (last->cuts) did.add ("cut in");
+        if (last->semitones != 0) did.add ((last->semitones > 0 ? "up " : "down ") + juce::String (std::abs (last->semitones))); if (last->pace < 1.0f) did.add ("slowed"); if (last->speedTo != 1.0f) did.add (last->speedTo < 1 ? "stopping" : "speeding up"); if (last->cuts) did.add ("cut in");
         text (g, "from " + look::time ((double) last->source / snap->sampleRate), x, y, 220, look::ink.withAlpha (al), 14, j);
         text (g, juce::String (names[(int) last->treatment]) + ", " + juce::String (juce::roundToInt (last->left * 100)) + "% left", x, y + 17, 220, look::mute.withAlpha (al), 13, j);
         text (g, did.joinIntoString (", "), right ? x - 100 : x, y + 34, 320, look::mute.withAlpha (al), 13, j);
@@ -342,9 +335,10 @@ SedimentEditor::SedimentEditor (SedimentProcessor& p)
     add (rings); add (arc); add (protect);
     auto bar = [&] (juce::OwnedArray<Bar>& to, const char* id, const char* name, const char* hint, const char* tip) { add (*to.add (new Bar (p.apvts, id, name, hint, tip))); };
     bar (bars, "memory", "MEMORY", "how far back it can reach", "How far back a return can come from: one second to three minutes"); bar (bars, "recall", "RECALL", "left: sounds unlike this moment. right: sounds like it", "Right: slices that resemble the sound playing now. Left: its opposite");
-    bar (bars, "erosion", "EROSION", "how worn a sound gets each time it returns", "How much a slice loses each time it comes back"); bar (bars, "often", "HOW OFTEN", "how many moments it steps in on", "How often Sediment steps in at the top of the arc");
+    bar (bars, "erosion", "EROSION", "how worn a sound gets each time it returns", "How much a slice loses each time it comes back"); bar (bars, "often", "HOW OFTEN", "how busy it gets", "How often Sediment steps in at the top of the arc");
     bar (bars, "mix", "MIX", "past the middle, returns push the track aside", "Up to the middle, returns are added to the track. Past it, the track gives way to them while they sound");
     bar (bars, "wait", "WAIT", "how soon a sound can return", "How old a sound must be before it can return. Short: glitches start at once, even on one bar. Long: only echoes from further back");
+    bar (bars, "slow", "SLOW", "drags every glitch down", "Every return plays slower, lower and longer, down to a fifth of its speed. Rolls run down instead of speeding up. The track itself is not slowed");
     bar (treats, "crumble", "CRUMBLE", "breaks it into grains", "Drops grains out of the slice and shuffles them"); bar (treats, "silt", "SILT", "muffles it, like mud", "Dulls the slice, as if heard through mud");
     bar (treats, "drag", "DRAG", "slower and lower", "Slows the slice and lowers its pitch"); bar (treats, "shear", "SHEAR", "a short, fading stutter", "Repeats its attack in a short stutter");
     bar (moves, "roll", "ROLL", "repeats in time", "How many returns repeat in short pieces, in time, sometimes faster and faster. Shear already repeats, so it never rolls");
@@ -384,8 +378,9 @@ SedimentEditor::~SedimentEditor() { stopTimer(); }
 void SedimentEditor::place()
 {
     rings.setBounds (34, 74, 750, 750); const int x = 834, w = 372; int y = 80;
-    for (auto* b : bars) { b->setBounds (x, y, w, 44); y += 50; } y -= 50;
-    bars[0]->setBounds (x, 80, 174, 44); bars[5]->setBounds (x + 198, 80, 174, 44);      // Memory and Wait share a row
+    for (auto* b : bars) { b->setBounds (x, y, w, 44); y += 50; } y -= 100;
+    bars[0]->setBounds (x, 80, 174, 44); bars[5]->setBounds (x + 198, 80, 174, 44);      // these share rows
+    bars[3]->setBounds (x, 230, 174, 44); bars[6]->setBounds (x + 198, 230, 174, 44);
     y += 14; for (int i = 0; i < 4; ++i) treats[i]->setBounds (x + (i % 2) * 198, y + (i / 2) * 48, 174, 44);
     y += 96; for (int i = 0; i < 5; ++i) moves[i]->setBounds (x + (i % 3) * 128, y + (i / 3) * 48, i == 4 ? 244 : 116, 44);
     y += 98; protect.setBounds (x, y, w, 40); y += 56;

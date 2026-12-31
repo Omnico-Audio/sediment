@@ -2,7 +2,7 @@
 
 A glitch effect that remembers the whole song and builds later glitches from earlier moments. By inert.studio.
 
-**Status: 0.1, a preview** (VST3, AU and a standalone app; macOS 12 or later, Windows 10 or later). [Manual](docs/MANUAL.md) · [Changes](CHANGELOG.md)
+**Status: 0.2, a preview** (VST3, AU and a standalone app; macOS 12 or later, Windows 10 or later). [Manual](docs/MANUAL.md) · [Changes](CHANGELOG.md)
 
 ## How it stays repeatable
 
