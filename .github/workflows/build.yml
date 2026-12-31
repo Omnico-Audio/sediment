@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write # lets tagged builds publish a GitHub Release
 
+concurrency: # a newer push replaces a build that is still running
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   macos:
     name: macOS (Apple Silicon and Intel)

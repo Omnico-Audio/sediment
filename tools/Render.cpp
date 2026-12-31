@@ -40,7 +40,8 @@ int main (int argc, char** argv)
     if (peak > 0.98f) for (size_t i = 0; i < length; ++i) { out.l[i] *= 0.98f / peak; out.r[i] *= 0.98f / peak; }
     if (! writeWav24 (argv[2], out)) { std::printf ("could not write %s\n", argv[2]); return 1; }
     std::printf ("%zu slices, %zu returns, take %04X, peak before trim %.2f, %.1fx real time\n", engine.slices().size(), engine.events().size(), engine.take(), peak, (double) length / w.rate / secs);
+    const char* const names[] = { "crumble", "silt   ", "drag   ", "shear  " };
     if (list) for (const auto& e : engine.events()) std::printf ("%8.3f from %8.3f  %s  left %.2f  gain %.2f  len %.2f\n", (double) e.at / w.rate, (double) e.source / w.rate,
-        (const char*[]) { "crumble", "silt   ", "drag   ", "shear  " }[(int) e.treatment], e.left, e.gain, (double) e.sourceLength / w.rate);
+        names[(int) e.treatment], e.left, e.gain, (double) e.sourceLength / w.rate);
     if (list) for (const auto& s : engine.slices()) std::printf ("slice %8.3f bright %.2f pitch %.2f tonal %.2f hz %.0f loud %.2f\n", (double) s.start / w.rate, s.bright, s.pitch, s.tonal, s.hz, s.loud);
 }
