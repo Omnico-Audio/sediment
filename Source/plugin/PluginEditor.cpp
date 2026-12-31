@@ -38,10 +38,25 @@ void WordButton::paintButton (juce::Graphics& g, bool over, bool down)
 Bar::Bar (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& l, const juce::String& tip) : label (l)
 {
     setSliderStyle (juce::Slider::LinearHorizontal); setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0); setTooltip (tip); setTitle (l);
-    setSliderSnapsToMousePosition (false); setMouseDragSensitivity (360); setWantsKeyboardFocus (true);
+    setWantsKeyboardFocus (true);
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, id, *this);
     setDoubleClickReturnValue (true, s.getParameter (id)->convertFrom0to1 (s.getParameter (id)->getDefaultValue()));
 }
+void Bar::mouseDown (const juce::MouseEvent& e)
+{
+    if (! isEnabled() || e.mods.isPopupMenu()) return;
+    if (e.mods.isAltDown()) { setValue (getDoubleClickReturnValue(), juce::sendNotificationSync); return; }
+    dragged = valueToProportionOfLength (getValue()); dragFrom = e.position; dragging = std::make_unique<juce::Slider::ScopedDragNotification> (*this);
+}
+void Bar::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragging == nullptr) return;
+    const auto by = e.position - dragFrom; dragFrom = e.position;
+    const double across = by.x / std::max (200.0f, (float) getWidth()), up = -by.y / 200.0f;       // the handle keeps up with the mouse on a wide bar
+    dragged = juce::jlimit (0.0, 1.0, dragged + (across + up) * (e.mods.isShiftDown() ? 0.2 : 1.0));
+    setValue (proportionOfLengthToValue (dragged), juce::sendNotificationSync);
+}
+void Bar::mouseUp (const juce::MouseEvent&) { dragging.reset(); }
 void Bar::paint (juce::Graphics& g)
 {
     const float w = (float) getWidth(), y = (float) getHeight() - 13.0f, x = (float) valueToProportionOfLength (getValue()) * w;

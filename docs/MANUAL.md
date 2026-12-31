@@ -51,7 +51,7 @@ The IN and OUT meters at the top show sound arriving and leaving. If IN stays em
 | Seed | Same seed and settings, same returns |
 | Take | A short code for the whole set of returns. Two plays with the same code used the same returns |
 
-Double-click a control to reset it.
+Drag a control right or up for more, left or down for less. Hold Shift for finer steps. Double-click or Alt-click to reset it.
 
 **How the two groups work together.** Crumble, Silt, Drag and Shear share out the returns: each return gets one of them. With all four at 0, slices return whole. Roll, Reverse, Pitch, Speed and Cut in are separate chances that stack on top, so one return can be muffled, reversed and cut in at once. They never change which slice returns or when, so you can turn them without losing a take you like. For a sharper glitch, raise Roll and Cut in. For ghosts behind the track, turn Cut in to 0.
 

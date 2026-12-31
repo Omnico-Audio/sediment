@@ -53,6 +53,17 @@ int main()
         const auto part = play (p, s, 45 * 48000, 55 * 48000); check (difference (part, 3072, first, 45 * 48000 + 3072, 10 * 48000 - 3072) < 1e-7f, "and playing from the middle sounds the same");
         SedimentProcessor twin; twin.prepareToPlay (48000, 512); twin.setStateInformation (saved.getData(), (int) saved.getSize()); check (twin.memoryFile() != p.memoryFile(), "a duplicated track keeps a memory of its own"); twin.snapshot (snap); check (snap.take == take, "which starts as a copy");
         SedimentEditor e (p); e.refresh(); check (e.createComponentSnapshot (e.getLocalBounds()).isValid(), "the screen draws");
+        {
+            Bar b (p.apvts, "erosion", "EROSION", ""); b.setSize (372, 40); auto now = [&] { return p.apvts.getRawParameterValue ("erosion")->load(); };
+            auto drag = [&] (float dx, float dy, int mods = 0)
+            {
+                set (p, "erosion", 50); const juce::Point<float> from (100, 20); const auto t = juce::Time::getCurrentTime(); const auto source = juce::Desktop::getInstance().getMainMouseSource();
+                auto event = [&] (juce::Point<float> at) { return juce::MouseEvent (source, at, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | mods), 0, 0, 0, 0, 0, &b, &b, t, from, t, 1, true); };
+                b.mouseDown (event (from)); b.mouseDrag (event (from + juce::Point<float> (dx, dy))); b.mouseUp (event (from)); return now();
+            };
+            const float up = drag (0, -40), down = drag (0, 40), right = drag (40, 0), left = drag (-40, 0), fine = drag (0, -40, juce::ModifierKeys::shiftModifier);
+            check (up > 60 && down < 40 && right > 55 && left < 45, "dragging up or right turns a control up, down or left turns it down"); check (fine > 51 && fine < up - 10, "Shift makes it finer"); check (drag (0, 900) < 0.5f && drag (900, 0) > 99.5f, "and both reach the ends");
+        }
         p.forget(); p.snapshot (snap); check (snap.slices.empty(), "Forget empties the memory");
     }
     {
