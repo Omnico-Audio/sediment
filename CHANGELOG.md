@@ -5,6 +5,7 @@
 - Works at once on short clips and loops: Memory goes down to 1 second, the new Wait control lets a sound return after 0.1 s (it was fixed at 4), and the new Steady arc, now the starting one, is at full strength from the first moment.
 - Fixed: with Mix above 50%, the track faded out even when nothing was returning, so a short clip could be silent. The track now gives way only while a return sounds. Returns only is a button of its own.
 - The rings and the song view close in on short pieces. IN and OUT meters.
+- A few words under every slider say what it does. Hover for more.
 - Controls can be dragged up and down as well as left and right. Shift is finer, Alt-click resets.
 - The build now checks that sound comes through the finished plugins.
 

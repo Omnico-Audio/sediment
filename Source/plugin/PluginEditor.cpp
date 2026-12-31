@@ -35,9 +35,9 @@ void WordButton::paintButton (juce::Graphics& g, bool over, bool down)
     if ((over || hasKeyboardFocus (false)) && isEnabled()) g.fillRect (0.0f, (float) getHeight() / 2 + 10.0f, textWidth (look::font (14), getButtonText()), 1.0f);
 }
 
-Bar::Bar (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& l, const juce::String& tip) : label (l)
+Bar::Bar (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& l, const juce::String& h, const juce::String& tip) : label (l), hint (h)
 {
-    setSliderStyle (juce::Slider::LinearHorizontal); setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0); setTooltip (tip); setTitle (l);
+    setSliderStyle (juce::Slider::LinearHorizontal); setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0); setTooltip (tip); setTitle (l); setDescription (h);
     setWantsKeyboardFocus (true);
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, id, *this);
     setDoubleClickReturnValue (true, s.getParameter (id)->convertFrom0to1 (s.getParameter (id)->getDefaultValue()));
@@ -59,18 +59,18 @@ void Bar::mouseDrag (const juce::MouseEvent& e)
 void Bar::mouseUp (const juce::MouseEvent&) { dragging.reset(); }
 void Bar::paint (juce::Graphics& g)
 {
-    const float w = (float) getWidth(), y = (float) getHeight() - 13.0f, x = (float) valueToProportionOfLength (getValue()) * w;
-    text (g, label, 0, 2, w, look::mute, 12); text (g, getTextFromValue (getValue()), 0, -1, w, look::ink, 15, juce::Justification::right);
+    const float w = (float) getWidth(), y = 20.0f, x = (float) valueToProportionOfLength (getValue()) * w;
+    text (g, label, 0, 0, w, look::ink2, 12); text (g, hint, 0, 28, w + 4, look::mute, 10.5f); text (g, getTextFromValue (getValue()), 0, -3, w, look::ink, 15, juce::Justification::right);
     g.setColour (look::track); g.fillRoundedRectangle (0, y, w, 6, 3);
     g.setColour (look::accent); g.fillRoundedRectangle (0, y, x, 6, 3);
-    g.setColour (look::ink); g.fillRect (juce::jlimit (0.0f, w - 3, x - 1.5f), y - 5, 3.0f, 16.0f);
+    g.setColour (look::ink); g.fillRect (juce::jlimit (0.0f, w - 3, x - 1.5f), y - 3, 3.0f, 12.0f);
     if (hasKeyboardFocus (true)) { g.setColour (look::ink2); g.drawRect (getLocalBounds(), 1); }
 }
 
 Protect::Protect (juce::AudioProcessorValueTreeState& s) : state (s) { setTooltip ("Sediment never steps in on the tall steps. Used by Grid timing only."); }
 void Protect::paint (juce::Graphics& g)
 {
-    text (g, "PROTECTED BEATS", 0, 0, (float) getWidth(), look::mute, 12);
+    text (g, "PROTECTED BEATS", 0, 0, (float) getWidth(), look::ink2, 12); text (g, active ? "kept free of glitches" : "used by Grid only", 0, 1, (float) getWidth(), look::mute, 10.5f, juce::Justification::right);
     const float w = (float) getWidth() / 16.0f, b = (float) getHeight();
     for (int i = 0; i < 16; ++i)
     {
@@ -340,19 +340,19 @@ SedimentEditor::SedimentEditor (SedimentProcessor& p)
     Engine::prepare (snap); addAndMakeVisible (page);
     auto add = [this] (juce::Component& c) { page.addAndMakeVisible (c); };
     add (rings); add (arc); add (protect);
-    auto bar = [&] (juce::OwnedArray<Bar>& to, const char* id, const char* name, const char* tip) { add (*to.add (new Bar (p.apvts, id, name, tip))); };
-    bar (bars, "memory", "MEMORY", "How far back a return can come from: one second to three minutes"); bar (bars, "recall", "RECALL", "Right: slices that resemble the sound playing now. Left: its opposite");
-    bar (bars, "erosion", "EROSION", "How much a slice loses each time it comes back"); bar (bars, "often", "HOW OFTEN", "How often Sediment steps in at the top of the arc");
-    bar (bars, "mix", "MIX", "Up to the middle, returns are added to the track. Past it, the track gives way to them while they sound");
-    bar (bars, "wait", "WAIT", "How old a sound must be before it can return. Short: glitches start at once, even on one bar. Long: only echoes from further back");
-    bar (treats, "crumble", "CRUMBLE", "Drops grains out of the slice and shuffles them"); bar (treats, "silt", "SILT", "Dulls the slice, as if heard through mud");
-    bar (treats, "drag", "DRAG", "Slows the slice and lowers its pitch"); bar (treats, "shear", "SHEAR", "Repeats its attack in a short stutter");
-    bar (moves, "roll", "ROLL", "How many returns repeat in short pieces, in time, sometimes faster and faster. Shear already repeats, so it never rolls");
-    bar (moves, "reverse", "REVERSE", "How many returns play backwards and arrive at their attack");
-    bar (moves, "pitch", "PITCH", "How many returns move to the note playing now, or by an octave when there is no clear note. Drag has its own pitch");
-    bar (moves, "speed", "SPEED", "How many returns slow to a stop like tape, or speed up");
-    bar (moves, "cut", "CUT IN", "How many returns take the track's place for a moment. The rest play along with it. In Grid, the track is always back for a protected beat");
-    arcLength = std::make_unique<Bar> (p.apvts, "arclength", "ARC LENGTH", "From one to ten minutes"); add (*arcLength);
+    auto bar = [&] (juce::OwnedArray<Bar>& to, const char* id, const char* name, const char* hint, const char* tip) { add (*to.add (new Bar (p.apvts, id, name, hint, tip))); };
+    bar (bars, "memory", "MEMORY", "how far back it can reach", "How far back a return can come from: one second to three minutes"); bar (bars, "recall", "RECALL", "left: sounds unlike this moment. right: sounds like it", "Right: slices that resemble the sound playing now. Left: its opposite");
+    bar (bars, "erosion", "EROSION", "how worn a sound gets each time it returns", "How much a slice loses each time it comes back"); bar (bars, "often", "HOW OFTEN", "how many moments it steps in on", "How often Sediment steps in at the top of the arc");
+    bar (bars, "mix", "MIX", "past the middle, returns push the track aside", "Up to the middle, returns are added to the track. Past it, the track gives way to them while they sound");
+    bar (bars, "wait", "WAIT", "how soon a sound can return", "How old a sound must be before it can return. Short: glitches start at once, even on one bar. Long: only echoes from further back");
+    bar (treats, "crumble", "CRUMBLE", "breaks it into grains", "Drops grains out of the slice and shuffles them"); bar (treats, "silt", "SILT", "muffles it, like mud", "Dulls the slice, as if heard through mud");
+    bar (treats, "drag", "DRAG", "slower and lower", "Slows the slice and lowers its pitch"); bar (treats, "shear", "SHEAR", "a short, fading stutter", "Repeats its attack in a short stutter");
+    bar (moves, "roll", "ROLL", "repeats in time", "How many returns repeat in short pieces, in time, sometimes faster and faster. Shear already repeats, so it never rolls");
+    bar (moves, "reverse", "REVERSE", "plays backwards", "How many returns play backwards and arrive at their attack");
+    bar (moves, "pitch", "PITCH", "shifts the note", "How many returns move to the note playing now, or by an octave when there is no clear note. Drag has its own pitch");
+    bar (moves, "speed", "SPEED", "slows or speeds up", "How many returns slow to a stop like tape, or speed up");
+    bar (moves, "cut", "CUT IN", "replaces the track for a moment", "How many returns take the track's place for a moment. The rest play along with it. In Grid, the track is always back for a protected beat");
+    arcLength = std::make_unique<Bar> (p.apvts, "arclength", "ARC LENGTH", "how long Rise and Tide take to build", "From one to ten minutes"); add (*arcLength);
     for (auto* b : { &listen, &openFile, &save, &newSeed, &rise, &tide, &steady, &grid, &follow, &only, &hear, &lock, &forget }) add (*b);
     add (seed); seed.setEditable (true); seed.setFont (look::font (15)); seed.setColour (juce::Label::textColourId, look::ink); seed.setColour (juce::Label::textWhenEditingColourId, look::ink);
     seed.setColour (juce::TextEditor::highlightColourId, look::track); seed.setColour (juce::Label::outlineWhenEditingColourId, look::line); seed.setBorderSize ({ 0, 2, 0, 2 }); seed.setTitle ("Seed"); seed.setTooltip ("Same seed and settings, same returns. Click to type one");
@@ -384,13 +384,13 @@ SedimentEditor::~SedimentEditor() { stopTimer(); }
 void SedimentEditor::place()
 {
     rings.setBounds (34, 74, 750, 750); const int x = 834, w = 372; int y = 80;
-    for (auto* b : bars) { b->setBounds (x, y, w, 40); y += 50; } y -= 50;
-    bars[0]->setBounds (x, 80, 174, 40); bars[5]->setBounds (x + 198, 80, 174, 40);      // Memory and Wait share a row
-    y += 14; for (int i = 0; i < 4; ++i) treats[i]->setBounds (x + (i % 2) * 198, y + (i / 2) * 48, 174, 40);
-    y += 96; for (int i = 0; i < 5; ++i) moves[i]->setBounds (x + (i % 3) * 128, y + (i / 3) * 48, i == 4 ? 244 : 116, 40);
+    for (auto* b : bars) { b->setBounds (x, y, w, 44); y += 50; } y -= 50;
+    bars[0]->setBounds (x, 80, 174, 44); bars[5]->setBounds (x + 198, 80, 174, 44);      // Memory and Wait share a row
+    y += 14; for (int i = 0; i < 4; ++i) treats[i]->setBounds (x + (i % 2) * 198, y + (i / 2) * 48, 174, 44);
+    y += 96; for (int i = 0; i < 5; ++i) moves[i]->setBounds (x + (i % 3) * 128, y + (i / 3) * 48, i == 4 ? 244 : 116, 44);
     y += 98; protect.setBounds (x, y, w, 40); y += 56;
     steady.setBounds (x + 30, y, 72, 28); rise.setBounds (x + 101, y, 54, 28); tide.setBounds (x + 153, y, 52, 28); grid.setBounds (x + 256, y, 54, 28); follow.setBounds (x + 306, y, 72, 28);
-    y += 34; arcLength->setBounds (x, y, w, 40); y += 48; arc.setBounds (x, y, w, 824 - y);
+    y += 34; arcLength->setBounds (x, y, w, 44); y += 48; arc.setBounds (x, y, w, 824 - y);
     int bx = 160; listen.setBounds (bx, 14, 92, 32); bx += 94; openFile.setBounds (bx, 14, 112, 32); bx += 116; save.setBounds (bx, 14, 120, 32);
     seed.setBounds (948, 18, 48, 24); newSeed.setBounds (1008, 14, 92, 32); only.setBounds (1082, 848, 124, 32); hear.setBounds (34, 848, 56, 32); lock.setBounds (90, 848, 72, 32); forget.setBounds (160, 14, 220, 32);
 }

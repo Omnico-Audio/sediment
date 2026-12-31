@@ -54,7 +54,7 @@ int main()
         SedimentProcessor twin; twin.prepareToPlay (48000, 512); twin.setStateInformation (saved.getData(), (int) saved.getSize()); check (twin.memoryFile() != p.memoryFile(), "a duplicated track keeps a memory of its own"); twin.snapshot (snap); check (snap.take == take, "which starts as a copy");
         SedimentEditor e (p); e.refresh(); check (e.createComponentSnapshot (e.getLocalBounds()).isValid(), "the screen draws");
         {
-            Bar b (p.apvts, "erosion", "EROSION", ""); b.setSize (372, 40); auto now = [&] { return p.apvts.getRawParameterValue ("erosion")->load(); };
+            Bar b (p.apvts, "erosion", "EROSION", "", ""); b.setSize (372, 40); auto now = [&] { return p.apvts.getRawParameterValue ("erosion")->load(); };
             auto drag = [&] (float dx, float dy, int mods = 0)
             {
                 set (p, "erosion", 50); const juce::Point<float> from (100, 20); const auto t = juce::Time::getCurrentTime(); const auto source = juce::Desktop::getInstance().getMainMouseSource();

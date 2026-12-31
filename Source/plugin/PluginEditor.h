@@ -23,18 +23,18 @@ private:
     juce::Colour colour = look::ink;
 };
 
-/** Label on the left, value on the right, a thin bar below. */
+/** Label on the left, value on the right, a thin bar below, and a few words on what it does under that. */
 class Bar final : public juce::Slider
 {
 public:
-    Bar (juce::AudioProcessorValueTreeState&, const juce::String& id, const juce::String& label, const juce::String& tip);
+    Bar (juce::AudioProcessorValueTreeState&, const juce::String& id, const juce::String& label, const juce::String& hint, const juce::String& tip);
     void paint (juce::Graphics&) override;
     // Drag right or up for more, left or down for less. Shift: finer. Alt-click or double-click: back to the start value.
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
 private:
-    juce::String label; double dragged = 0; juce::Point<float> dragFrom;
+    juce::String label, hint; double dragged = 0; juce::Point<float> dragFrom;
     std::unique_ptr<juce::Slider::ScopedDragNotification> dragging;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
