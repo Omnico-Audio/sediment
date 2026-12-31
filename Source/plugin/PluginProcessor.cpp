@@ -9,8 +9,8 @@ namespace
 juce::CriticalSection idLock;
 std::set<juce::String>& idsInUse() { static std::set<juce::String> ids; return ids; }
 
-enum { pMemory, pRecall, pErosion, pOften, pMix, pCrumble, pSilt, pDrag, pShear, pArc, pArcLength, pTiming, pRoll, pReverse, pPitch, pSpeed, pCut };
-const char* const ids[] = { "memory", "recall", "erosion", "often", "mix", "crumble", "silt", "drag", "shear", "arc", "arclength", "timing", "roll", "reverse", "pitch", "speed", "cut" };
+enum { pMemory, pRecall, pErosion, pOften, pMix, pCrumble, pSilt, pDrag, pShear, pArc, pArcLength, pTiming, pRoll, pReverse, pPitch, pSpeed, pCut, pWait, pOnly };
+const char* const ids[] = { "memory", "recall", "erosion", "often", "mix", "crumble", "silt", "drag", "shear", "arc", "arclength", "timing", "roll", "reverse", "pitch", "speed", "cut", "wait", "only" };
 } // namespace
 
 struct SedimentProcessor::Keeper final : juce::Thread
@@ -46,7 +46,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout SedimentProcessor::layout()
     };
     auto time = [] (float s) { const int t = roundToInt (s); return String (t / 60) + ":" + String (t % 60).paddedLeft ('0', 2); };
     auto percent = [] (float v) { return String (roundToInt (v)) + "%"; };
-    number ("memory", "Memory", 30, 180, 5, 180, time);
+    {
+        NormalisableRange<float> memory (1, 180, 1), wait (0.1f, 8.0f, 0.05f); memory.setSkewForCentre (20.0f); wait.setSkewForCentre (1.0f);
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "memory", 1 }, "Memory", memory, 180.0f, AudioParameterFloatAttributes().withStringFromValueFunction ([time] (float v, int) { return v < 59.5f ? String (roundToInt (v)) + " s" : time (v); })));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "wait", 1 }, "Wait", wait, 0.25f, AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, v < 1.0f ? 2 : 1) + " s"; })));
+    }
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "only", 1 }, "Returns only", false));
     number ("recall", "Recall", -100, 100, 1, 72, [] (float v) { const int r = roundToInt (v); return r > 8 ? "similar " + String (r) : r < -8 ? "contrast " + String (-r) : String ("anything"); });
     number ("erosion", "Erosion", 0, 100, 1, 34, percent);
     number ("often", "How often", 0, 100, 1, 62, percent);
@@ -60,7 +65,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SedimentProcessor::layout()
     number ("pitch", "Pitch", 0, 100, 1, 25, percent);
     number ("speed", "Speed", 0, 100, 1, 15, percent);
     number ("cut", "Cut in", 0, 100, 1, 40, percent);
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "arc", 1 }, "Arc", StringArray { "Rise", "Tide" }, 0));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "arc", 1 }, "Arc", StringArray { "Rise", "Tide", "Steady" }, 2));
     number ("arclength", "Arc length", 60, 600, 15, 300, time);
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "timing", 1 }, "Timing", StringArray { "Grid", "Follow" }, 0));
     l.add (std::make_unique<AudioParameterInt> (ParameterID { "seed", 1 }, "Seed", 0, 9999, 1234));
@@ -89,10 +94,10 @@ SedimentProcessor::~SedimentProcessor()
 Params SedimentProcessor::params() const
 {
     Params p; auto v = [&] (int i) { return raw[(size_t) i]->load(); };
-    p.memorySeconds = v (pMemory); p.recall = v (pRecall); p.erosion = v (pErosion); p.often = v (pOften);
+    p.memorySeconds = v (pMemory); p.waitSeconds = v (pWait); p.recall = v (pRecall); p.erosion = v (pErosion); p.often = v (pOften);
     p.treat = { v (pCrumble), v (pSilt), v (pDrag), v (pShear) };
     p.moves = { v (pRoll), v (pReverse), v (pPitch), v (pSpeed) }; p.cut = v (pCut);
-    p.arc = v (pArc) > 0.5f ? Arc::tide : Arc::rise; p.arcSeconds = v (pArcLength);
+    p.arc = (Arc) juce::jlimit (0, 2, juce::roundToInt (v (pArc))); p.arcSeconds = v (pArcLength);
     p.timing = v (pTiming) > 0.5f ? Timing::follow : Timing::grid;
     p.seed = (int) std::lround (apvts.getRawParameterValue ("seed")->load());
     p.protectedSteps = 0;
@@ -127,10 +132,10 @@ void SedimentProcessor::prepareToPlay (double rate, int)
     setLatencySamples (engine->latency());
 }
 
-void SedimentProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) { run (b, raw[pMix]->load() * 0.01f); }
-void SedimentProcessor::processBlockBypassed (juce::AudioBuffer<float>& b, juce::MidiBuffer&) { run (b, 0.0f); }
+void SedimentProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) { run (b, raw[pMix]->load() * 0.01f, raw[pOnly]->load() > 0.5f); }
+void SedimentProcessor::processBlockBypassed (juce::AudioBuffer<float>& b, juce::MidiBuffer&) { run (b, 0.0f, false); }
 
-void SedimentProcessor::run (juce::AudioBuffer<float>& buffer, float mix)
+void SedimentProcessor::run (juce::AudioBuffer<float>& buffer, float mix, bool returnsOnly)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples(), channels = buffer.getNumChannels();
@@ -166,9 +171,11 @@ void SedimentProcessor::run (juce::AudioBuffer<float>& buffer, float mix)
             t.barStartPpq = p->getPpqPositionOfLastBarStart().orFallback (std::floor (t.ppq / t.quartersPerBar) * t.quartersPerBar);
         }
     playingNow = t.playing;
+    auto meter = [&] (std::atomic<float>& to) { const float now = buffer.getMagnitude (0, n); if (now > to.load()) to.store (now); };
+    meter (peakIn);
 
     auto* l = buffer.getWritePointer (0);
-    if (channels > 1) engine->process (l, buffer.getWritePointer (1), n, t, params(), mix, isNonRealtime());
+    if (channels > 1) engine->process (l, buffer.getWritePointer (1), n, t, params(), mix, isNonRealtime(), returnsOnly);
     else
     {
         // mono: the engine works in stereo, so give it two copies and fold the result
@@ -177,10 +184,11 @@ void SedimentProcessor::run (juce::AudioBuffer<float>& buffer, float mix)
         {
             const int m = std::min (512, n - o); std::copy (l + o, l + o + m, r); auto u = t; u.position += o;
             u.ppq += (double) o / engine->sampleRate() * t.bpm / 60.0;
-            engine->process (l + o, r, m, u, params(), mix, isNonRealtime());
+            engine->process (l + o, r, m, u, params(), mix, isNonRealtime(), returnsOnly);
             for (int i = 0; i < m; ++i) l[o + i] = 0.5f * (l[o + i] + r[i]);
         }
     }
+    meter (peakOut);
 }
 
 //======================================================================================= screen
@@ -365,7 +373,7 @@ juce::String SedimentProcessor::saveResult (const juce::File& file)
     {
         const int n = std::min (1024, all.getNumSamples() - at);
         Transport t; t.playing = true; t.position = at; t.bpm = 120; t.ppq = at / rate * 2.0; t.barStartPpq = std::floor (t.ppq / 4.0) * 4.0;
-        e.process (all.getWritePointer (0, at), all.getWritePointer (1, at), n, t, p, mix, true);
+        e.process (all.getWritePointer (0, at), all.getWritePointer (1, at), n, t, p, mix, true, raw[pOnly]->load() > 0.5f);
     }
     const float peak = all.getMagnitude (late, length + tail); if (peak > 0.98f) all.applyGain (0.98f / peak);
     juce::TemporaryFile temp (file);

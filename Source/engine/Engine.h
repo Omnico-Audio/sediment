@@ -22,12 +22,13 @@ namespace sediment
 
 enum class Treatment { crumble, silt, drag, shear, clean };      // clean: all four turned down
 enum { moveRoll, moveReverse, movePitch, moveSpeed };
-enum class Arc { rise, tide };
+enum class Arc { rise, tide, steady };             // steady: all of it from the first moment
 enum class Timing { grid, follow };
 
 struct Params
 {
-    float memorySeconds = 180.0f;               // 30..180
+    float memorySeconds = 180.0f;               // 1..180
+    float waitSeconds = 0.25f;                  // 0.1..8: how old a sound must be before it can return
     float recall = 72.0f;                       // -100 contrast .. 100 similar
     float erosion = 34.0f;                      // 0..100
     float often = 62.0f;                        // 0..100
@@ -42,7 +43,7 @@ struct Params
 
     bool operator== (const Params& o) const
     {
-        return memorySeconds == o.memorySeconds && recall == o.recall && erosion == o.erosion && often == o.often && treat == o.treat
+        return memorySeconds == o.memorySeconds && waitSeconds == o.waitSeconds && recall == o.recall && erosion == o.erosion && often == o.often && treat == o.treat
             && moves == o.moves && cut == o.cut
             && protectedSteps == o.protectedSteps && arc == o.arc && arcSeconds == o.arcSeconds && timing == o.timing && seed == o.seed;
     }
@@ -68,6 +69,7 @@ struct Event
     float gain = 1, pan = 0;
     Treatment treatment = Treatment::crumble;
     std::uint32_t salt = 0;
+    int readable = 0;                           // how far into the tape it may read: never past the moment it returns
     int length = 0;                             // samples it sounds for; 0: as long as its source
     int piece = 0;                              // rolls: samples before it starts again; 0: played once
     float shrink = 1, fade = 1;                 // of each repeat against the one before
@@ -113,8 +115,9 @@ public:
     double sampleRate() const { return sr; }
     int latency() const { return lat; }
 
-    /** Audio thread. In place, stereo. mix 0..1; wear in params. Never allocates unless offline is true. */
-    void process (float* left, float* right, int numSamples, const Transport&, const Params&, float mix, bool offline);
+    /** Audio thread. In place, stereo. mix 0..1: up to the middle returns are added, past it the track gives way to them while they
+        sound, and never otherwise. returnsOnly leaves the track out. Never allocates unless offline is true. */
+    void process (float* left, float* right, int numSamples, const Transport&, const Params&, float mix, bool offline, bool returnsOnly = false);
 
     /** Not on the audio thread: tops up spare memory so that process() has some to use. */
     void topUp();
@@ -189,8 +192,8 @@ private:
     void applyLocks();
 
     // sound
-    void render (std::int64_t position, float* l, float* r, float* duck, int n);
-    void renderVoice (Voice&, float* l, float* r, float* duck, int n);
+    void render (std::int64_t position, float* l, float* r, float* duck, float* under, int n);
+    void renderVoice (Voice&, float* l, float* r, float* duck, float* under, int n);
     void startPiece (Voice&, int length) const;
     void startVoice (const Event&, int skip);
     int voiceLength (const Event&) const;
@@ -225,8 +228,8 @@ private:
     std::vector<Segment> segs; int segHead = 0, segCount = 0;
     std::vector<float> delayL, delayR; int delayPos = 0;
     std::int64_t outPosition = -1; bool outPlaying = false;
-    std::vector<float> wetL, wetR, duck;       // duck: how much of the track is left while returns cut in
-    float mixNow = -1;
+    std::vector<float> wetL, wetR, duck, under;     // how much of the track is left: by returns that cut in, by the others
+    float mixNow = -1, onlyNow = -1;
 
     std::atomic<std::int64_t> hearRequest { -1 };
     static constexpr int lockQueue = 32;

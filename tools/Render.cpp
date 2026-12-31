@@ -7,16 +7,16 @@
 int main (int argc, char** argv)
 {
     using namespace sediment;
-    if (argc < 3) { std::printf ("sediment_render in.wav out.wav [timing=grid|follow bpm=120 mix=50 often=62 erosion=34 recall=72 memory=180 arc=rise|tide arclength=300 seed=1234\n"
+    if (argc < 3) { std::printf ("sediment_render in.wav out.wav [timing=grid|follow bpm=120 mix=50 often=62 erosion=34 recall=72 memory=180 wait=0.25 arc=steady|rise|tide arclength=300 seed=1234\n"
                                  "                                crumble=60 silt=45 drag=30 shear=25 roll=35 reverse=25 pitch=25 speed=15 cut=40 protect=hexmask wet=1 list=1]\n"); return 1; }
     Wav w; if (! readWav (argv[1], w)) { std::printf ("could not read %s\n", argv[1]); return 1; }
-    Params p; double bpm = 120; float mix = 0.5f; bool wetOnly = false, list = false;
+    Params p; double bpm = 120; float mix = 0.5f; p.arc = Arc::steady; bool wetOnly = false, list = false;
     for (int i = 3; i < argc; ++i)
     {
         const std::string a = argv[i]; const auto e = a.find ('='); if (e == std::string::npos) continue;
         const std::string n = a.substr (0, e), v = a.substr (e + 1); const auto x = (float) std::atof (v.c_str());
         if (n == "timing") p.timing = v == "follow" ? Timing::follow : Timing::grid;
-        else if (n == "arc") p.arc = v == "tide" ? Arc::tide : Arc::rise;
+        else if (n == "arc") p.arc = v == "tide" ? Arc::tide : v == "rise" ? Arc::rise : Arc::steady; else if (n == "wait") p.waitSeconds = x;
         else if (n == "bpm") bpm = x; else if (n == "mix") mix = x * 0.01f; else if (n == "often") p.often = x; else if (n == "erosion") p.erosion = x;
         else if (n == "recall") p.recall = x; else if (n == "memory") p.memorySeconds = x; else if (n == "arclength") p.arcSeconds = x; else if (n == "seed") p.seed = (int) x;
         else if (n == "crumble") p.treat[0] = x; else if (n == "silt") p.treat[1] = x; else if (n == "drag") p.treat[2] = x; else if (n == "shear") p.treat[3] = x;
@@ -33,7 +33,7 @@ int main (int argc, char** argv)
     for (size_t i = 0; i < length + tail; i += 512)
     {
         Transport t; t.playing = true; t.position = (std::int64_t) i; t.bpm = bpm; t.ppq = (double) i / w.rate * bpm / 60.0; t.barStartPpq = std::floor (t.ppq / 4.0) * 4.0;
-        engine.process (&out.l[i], &out.r[i], (int) std::min<size_t> (512, length + tail - i), t, p, mix, true);
+        engine.process (&out.l[i], &out.r[i], (int) std::min<size_t> (512, length + tail - i), t, p, mix, true, wetOnly);
     }
     const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
     out.l.erase (out.l.begin(), out.l.begin() + (long) tail); out.r.erase (out.r.begin(), out.r.begin() + (long) tail);

@@ -59,6 +59,12 @@ jobs:
           unzip -q pluginval.zip
           pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --timeout-ms 120000 --validate-in-process \
             --output-dir pluginval-log --validate "dist/Sediment $SD_VERSION/Sediment $SD_VERSION.vst3"
+      - name: Check that sound comes through the finished plugins
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "dist/Sediment $SD_VERSION/Sediment $SD_VERSION.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          "$(find build -name HostCheck -type f -perm -u+x | head -1)" "dist/Sediment $SD_VERSION/Sediment $SD_VERSION.vst3" "$HOME/Library/Audio/Plug-Ins/Components/Sediment $SD_VERSION.component"
       - name: Check the Audio Unit the way Logic does (auval)
         run: |
           mkdir -p ~/Library/Audio/Plug-Ins/Components
@@ -108,6 +114,12 @@ jobs:
           Expand-Archive pluginval.zip -DestinationPath pluginval
           $exe = Get-ChildItem -Recurse pluginval -Filter pluginval.exe | Select-Object -First 1
           & $exe.FullName --strictness-level 5 --timeout-ms 120000 --validate-in-process --output-dir pluginval-log --validate "dist/Sediment $env:SD_VERSION/Sediment $env:SD_VERSION.vst3"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check that sound comes through the finished plugin
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse build -Filter HostCheck.exe | Select-Object -First 1
+          & $exe.FullName "dist/Sediment $env:SD_VERSION/Sediment $env:SD_VERSION.vst3"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()

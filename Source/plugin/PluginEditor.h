@@ -63,6 +63,7 @@ private:
     double turns (std::int64_t at) const { return ((double) at - snap->barStart) / snap->barLength; }    // bars from the start of this one
     int ringOf (std::int64_t at) const { return -(int) std::floor (turns (at)); }                       // 0 is the bar being played
     float radius (double age) const;
+    double viewSeconds() const;                 // how much of the past the rings show: closes in on a short piece
     juce::Point<float> point (double turn, float r) const;
     void drawRings();
     double sliceTurns (size_t) const;
@@ -114,10 +115,10 @@ private:
     Page page { *this };
     Rings rings; ArcPanel arc; Protect protect;
     juce::OwnedArray<Bar> bars, treats, moves; std::unique_ptr<Bar> arcLength;
-    WordButton listen, openFile, save, newSeed, rise, tide, grid, follow, hear, lock, forget;
+    WordButton listen, openFile, save, newSeed, rise, tide, steady, grid, follow, only, hear, lock, forget;
     juce::Label seed;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TooltipWindow tips { this, 600 };
-    juce::String timeText, barText, returnsText, takeText, infoText; bool forgetArmed = false; int forgetTicks = 0, sayTicks = 0; juce::String said;
+    juce::String timeText, barText, returnsText, takeText, infoText; bool forgetArmed = false; int forgetTicks = 0, sayTicks = 0; float levelIn = 0, levelOut = 0; juce::String said;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SedimentEditor)
 };

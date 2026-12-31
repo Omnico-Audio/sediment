@@ -40,7 +40,7 @@ static Song makeSong (double rate, double seconds, double bpm, unsigned seed)
 /** Plays song samples [from, to) and returns what came out for them (latency removed by playing on, then silence). */
 struct Player
 {
-    Engine& e; const Song& s; Params p; float mix = 1.0f; bool offline = true; std::vector<float> out;
+    Engine& e; const Song& s; Params p; float mix = 0.5f; bool offline = true, only = true; std::vector<float> out;
     std::vector<std::int64_t> where;                                    // song position of each output sample
     std::vector<std::int64_t> queue;
     Player (Engine& en, const Song& so, Params pa) : e (en), s (so), p (pa), queue ((size_t) en.latency(), -1) {}
@@ -53,7 +53,7 @@ struct Player
             a.resize ((size_t) n); b.resize ((size_t) n);
             for (int j = 0; j < n; ++j) { a[(size_t) j] = s.l[(size_t) (i + j)]; b[(size_t) j] = s.r[(size_t) (i + j)]; queue.push_back (i + j); }
             Transport t; t.playing = true; t.position = i; t.bpm = s.bpm; t.ppq = (double) i / s.rate * s.bpm / 60; t.barStartPpq = std::floor (t.ppq / 4) * 4;
-            e.process (a.data(), b.data(), n, t, p, mix, offline);
+            e.process (a.data(), b.data(), n, t, p, mix, offline, only);
             for (int j = 0; j < n; ++j) { out.push_back (a[(size_t) j]); out.push_back (b[(size_t) j]); where.push_back (queue[out.size() / 2 - 1]); }
             i += n;
         }
@@ -83,7 +83,7 @@ int main (int argc, char** argv)
         if (part != "all" && part != (timing == Timing::grid ? "grid" : "follow")) continue;
         const std::string mode = timing == Timing::grid ? "grid: " : "follow: ";
         const Song song = makeSong (48000, 70, 124, 5); const auto end = (std::int64_t) song.l.size();
-        Params p; p.arcSeconds = 60; p.often = 90; p.timing = timing; p.moves = { 55, 45, 45, 45 }; p.cut = 50;
+        Params p; p.arcSeconds = 60; p.often = 90; p.timing = timing; p.waitSeconds = 0.1f; p.moves = { 55, 45, 45, 45 }; p.cut = 50;
 
         Engine e1 (48000); Player first (e1, song, p); first.run (0, end, 512);
         const auto take = e1.take(); const auto count = e1.events().size();
@@ -123,19 +123,19 @@ int main (int argc, char** argv)
         for (size_t i = 0; i < e.events().size(); ++i)
         {
             const auto& x = e.events()[i];
-            if (x.at - x.source < 4 * 48000 - 1) gapOk = false;
+            if (x.at - x.source < p.waitSeconds * 48000 - 1) gapOk = false;
             if (timing == Timing::grid) for (const auto& s : e.steps()) if (s.at == x.at && s.inBar % 4 == 0) protectedOk = false;
             if (x.source == lock) { ++lockedReturns; if (x.left != 1.0f) lockedOk = false; }
             for (size_t j = 0; j < i; ++j) if (e.events()[j].source == x.source && x.source != lock && e.events()[j].left <= x.left) wornOk = false;
         }
         check (wornOk, mode + "every return of a slice is more worn than the one before");
-        check (gapOk, mode + "nothing returns before it is four seconds old");
+        check (gapOk, mode + "nothing returns before the wait is over");
         check (protectedOk, mode + "protected beats are left alone");
         check (lockedOk && lockedReturns > 0, mode + "a locked slice never wears");
         Params m = p; m.memorySeconds = 30; o.p = m; o.run (0, 512, 512); bool windowOk = true;
         for (const auto& x : e.events()) if (x.source != lock && x.at - x.source > 30 * 48000) windowOk = false;
         check (windowOk, mode + "the memory window is respected");
-        Params none = p; none.often = 0; Engine quiet (48000); Player dry (quiet, song, none); dry.mix = 0.0f; dry.run (0, end, 333); float d = 0;
+        Params none = p; none.often = 0; Engine quiet (48000); Player dry (quiet, song, none); dry.mix = 0.0f; dry.only = false; dry.run (0, end, 333); float d = 0;
         for (size_t i = 0; i < dry.where.size(); ++i) if (dry.where[i] >= 0) d = std::max (d, std::abs (dry.out[2 * i] - song.l[(size_t) dry.where[i]]));
         check (d == 0.0f, mode + "at Mix 0 the track passes through untouched");
         std::printf ("\n");
@@ -176,7 +176,7 @@ int main (int argc, char** argv)
             check (ok && notes > 3, "pitch lands on the note playing now, or moves by an octave");
         }
         {
-            Params p = base; p.cut = 100; Engine e (48000), e2 (48000); Player both (e, song, p), only (e2, song, p); both.mix = 0.5f; only.mix = 1.0f; both.run (0, end, 512); only.run (0, end, 512);
+            Params p = base; p.cut = 100; Engine e (48000), e2 (48000); Player both (e, song, p), only (e2, song, p); both.only = false; both.run (0, end, 512); only.run (0, end, 512);
             const size_t lat = (size_t) e.latency(); bool gone = true, back = true;
             for (const auto& x : e.events()) if (x.at + x.length < end - 4096) { const auto m = (size_t) (x.at + x.length / 2) + lat; if (std::abs (both.out[2 * m] - only.out[2 * m]) > 1e-6f) gone = false; }
             for (const auto& s : e.steps()) if (s.inBar % 4 == 0 && s.at < end - 4096) { const auto m = (size_t) (s.at + 2) + lat; if (std::abs (both.out[2 * m] - only.out[2 * m] - song.l[(size_t) s.at + 2]) > 1e-6f) back = false; }
@@ -186,6 +186,29 @@ int main (int argc, char** argv)
             Params p = base; p.moves[moveSpeed] = 100; Engine e (48000); const auto w = wetRun (e, p); bool finite = true; int stops = 0; for (auto x : w) finite = finite && std::isfinite (x); for (const auto& x : e.events()) stops += x.speedTo == 0.0f;
             check (finite && stops > 10 && stops < (int) e.events().size(), "speed slows some to a stop and doubles others");
         }
+        std::printf ("\n");
+    }
+    if (part == "all" || part == "rest")
+    {   // short pieces: one bar, two bars, a loop, and every Mix setting
+        const Song song = makeSong (48000, 8, 120, 11); const std::int64_t bar = 96000; Params p; p.arc = Arc::steady;
+        for (const auto timing : { Timing::grid, Timing::follow })
+        {
+            p.timing = timing; const std::string mode = timing == Timing::grid ? "grid: " : "follow: ";
+            Engine e (48000); Player o (e, song, p); o.run (0, 2 * bar, 512); std::int64_t firstAt = 1 << 30; for (const auto& x : e.events()) firstAt = std::min (firstAt, x.at);
+            std::printf ("%stwo bars: %zu slices, %zu returns, the first at %.2f s\n", mode.c_str(), e.slices().size(), e.events().size(), (double) firstAt / 48000);
+            check (firstAt < bar && e.events().size() >= 5, mode + "returns start within the first bar of a clip");
+            bool past = true; for (const auto& x : e.events()) if (x.source + x.readable > x.at) past = false; check (past, mode + "a return never reads sound from after itself");
+            Player loop (e, song, p); for (int i = 0; i < 3; ++i) loop.run (0, 2 * bar, 480); check (difference (loop, o, (size_t) e.latency()) < rounding, mode + "a two-bar loop repeats exactly");
+            Params m = p; m.memorySeconds = 1; Engine e2 (48000); Player s (e2, song, m); s.run (0, 4 * bar, 512); bool near = true; for (const auto& x : e2.events()) if (x.at - x.source > 48000) near = false;
+            check (near && e2.events().size() >= 8, mode + "a one-second memory works");
+        }
+        bool heard = true; for (float mix : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f }) for (const auto arc : { Arc::rise, Arc::tide, Arc::steady })
+        {
+            Params q; q.arc = arc; Engine e (48000); Player o (e, song, q); o.only = false; o.mix = mix; o.run (0, 2 * bar, 512); double in = 0, out = 0;
+            for (size_t i = 0; i < o.where.size(); ++i) if (o.where[i] >= 0) { in += std::pow ((double) song.l[(size_t) o.where[i]], 2); out += std::pow ((double) o.out[2 * i], 2); }
+            if (out < 0.4 * in) { heard = false; std::printf ("mix %.2f arc %d: %.2f of the track\n", mix, (int) arc, out / in); }
+        }
+        check (heard, "the track is heard at every Mix and Arc setting, from the first listen");
         std::printf ("\n");
     }
     if (part == "all" || part == "rest") for (double rate : { 44100.0, 88200.0, 96000.0 })

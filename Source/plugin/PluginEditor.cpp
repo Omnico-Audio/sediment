@@ -80,9 +80,15 @@ void Protect::mouseDrag (const juce::MouseEvent& e) { set (e.x * 16 / std::max (
 //======================================================================================= rings
 Rings::Rings (SedimentProcessor& p) : proc (p) { setTitle ("The song as rings"); }
 
+double Rings::viewSeconds() const
+{
+    const double need = std::min ((double) par.memorySeconds, std::max (1.0, (double) snap->heardUntil / snap->sampleRate));
+    for (double v : { 4.0, 8.0, 15.0, 30.0, 60.0, 120.0 }) if (need <= v) return v;
+    return 180.0;
+}
 float Rings::radius (double age) const
 {
-    const double view = 180.0 * snap->sampleRate / snap->barLength;
+    const double view = viewSeconds() * snap->sampleRate / snap->barLength;
     return R - (R - inner) * (float) std::pow (juce::jlimit (0.0, 1.0, age / view), 0.78);
 }
 juce::Point<float> Rings::point (double turn, float r) const
@@ -119,7 +125,7 @@ void Rings::update (const Snapshot& s, const Params& p)
         if (it != s.slices.end() && it->start == e.source) { left[(size_t) (it - s.slices.begin())] *= it->locked ? 0.999f : keep; ++seen; }
     }
     // the rings only change when a bar ends, something returns, or a setting does
-    juce::int64 key = (juce::int64) std::llround (s.barStart / 64) * 31 + seen; for (auto v : { (juce::int64) s.slices.size(), (juce::int64) s.take, (juce::int64) p.memorySeconds, (juce::int64) p.erosion }) key = key * 1000003 + v;
+    juce::int64 key = (juce::int64) std::llround (s.barStart / 64) * 31 + seen; for (auto v : { (juce::int64) s.slices.size(), (juce::int64) s.take, (juce::int64) p.memorySeconds, (juce::int64) viewSeconds(), (juce::int64) p.erosion }) key = key * 1000003 + v;
     for (const auto& x : s.slices) if (x.locked) key = key * 31 + x.start;
     if (key != cacheKey) { cacheKey = key; cache = {}; }
     repaint();
@@ -128,7 +134,7 @@ void Rings::update (const Snapshot& s, const Params& p)
 void Rings::drawRings()
 {
     juce::Graphics g (cache); g.addTransform (juce::AffineTransform::scale (cacheScale));
-    const double memory = par.memorySeconds * snap->sampleRate / snap->barLength, view = 180.0 * snap->sampleRate / snap->barLength;
+    const double memory = par.memorySeconds * snap->sampleRate / snap->barLength, view = viewSeconds() * snap->sampleRate / snap->barLength;
     const int heardBars = std::max (0, -(int) std::floor (turns (0)));
     for (int k = 1; k <= std::min ((int) std::ceil (view), heardBars); ++k)
     {
@@ -155,14 +161,15 @@ void Rings::drawRings()
         }
         if (s.locked) { const auto q = point (from + std::min (0.02, len / 2), (in + out) / 2); g.setColour (look::ink); g.drawEllipse (q.x - 8, q.y - 8, 16, 16, 1.6f); }
     }
-    for (int s = 30; s < (int) par.memorySeconds; s += 30)
+    const double shown = viewSeconds(), every = shown >= 120 ? 30 : shown / 4; auto label = [] (double s) { return s < 60 ? juce::String (juce::roundToInt (s)) + " s" : look::time (s); };
+    for (double s = every; s < shown - 0.5; s += every)
     {
         const float y = cy - radius (s * snap->sampleRate / snap->barLength); g.setColour (look::bg); g.fillRect (cx - 36, y - 7, 34.0f, 14.0f);
-        text (g, look::time (s), cx - 36, y - 9, 32, look::ink, 11.5f, juce::Justification::right);
+        text (g, label (s), cx - 36, y - 9, 32, look::ink, 11.5f, juce::Justification::right);
     }
     if (memory < view - 0.5) { const float r = radius (memory); g.setColour (look::ink); g.drawEllipse (cx - r, cy - r, r * 2, r * 2, 1.0f); }
     g.setColour (look::ink); const float r = inner - 6; g.fillEllipse (cx - r, cy - r, r * 2, r * 2);
-    text (g, look::time (par.memorySeconds), cx - r, cy - 14, r * 2, look::bg, 15, juce::Justification::centred); text (g, "ago", cx - r, cy + 2, r * 2, look::bg, 12, juce::Justification::centred);
+    text (g, label (shown), cx - r, cy - 14, r * 2, look::bg, 15, juce::Justification::centred); text (g, "ago", cx - r, cy + 2, r * 2, look::bg, 12, juce::Justification::centred);
 }
 
 void Rings::paint (juce::Graphics& g)
@@ -277,7 +284,7 @@ ArcPanel::ArcPanel (SedimentProcessor& p) : proc (p)
 double ArcPanel::length() const
 {
     if (proc.standalone() && proc.trackLength() > 0) return (double) proc.trackLength() / snap->sampleRate;
-    return std::ceil (std::max (60.0, (double) std::max (snap->heardUntil, snap->position) / snap->sampleRate + 1) / 30.0) * 30.0;
+    return std::ceil (std::max (8.0, (double) std::max (snap->heardUntil, snap->position) / snap->sampleRate + 0.5) / 4.0) * 4.0;
 }
 void ArcPanel::update (const Snapshot& s, const Params& p) { snap = &s; par = p; repaint(); }
 void ArcPanel::mouseDrag (const juce::MouseEvent& e)
@@ -289,7 +296,7 @@ void ArcPanel::paint (juce::Graphics& g)
     if (snap == nullptr) return;
     const float w = (float) getWidth(), h = (float) getHeight(), base = h - 17, floor = base - 14, high = floor - 6; const double total = length(), sr = snap->sampleRate;
     auto X = [&] (double at) { return (float) (at / sr / total) * w; };
-    auto arcAt = [&] (double sec) { const double x = sec / par.arcSeconds; if (par.arc == Arc::tide) return (float) (0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * x)); const double y = std::min (1.0, x); return (float) (y * y * (3 - 2 * y)); };
+    auto arcAt = [&] (double sec) { if (par.arc == Arc::steady) return 1.0f; const double x = sec / par.arcSeconds; if (par.arc == Arc::tide) return (float) (0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * x)); const double y = std::min (1.0, x); return (float) (y * y * (3 - 2 * y)); };
     g.setColour (look::silt); g.fillRect (0.0f, base - 12, w, 12.0f);
     for (const auto& s : snap->slices) { g.setColour (look::stone (s)); g.fillRect (X ((double) s.start), base - 1 - s.loud * 10, std::max (1.0f, w / 420), s.loud * 10); }
     juce::Path curve; for (int i = 0; i <= 120; ++i) { const float x = w * (float) i / 120, y = floor - high * arcAt (total * i / 120); if (i) curve.lineTo (x, y); else curve.startNewSubPath (x, y); }
@@ -301,7 +308,7 @@ void ArcPanel::paint (juce::Graphics& g)
         const float x = X ((double) snap->position), m = std::max (0.0f, X ((double) snap->position - par.memorySeconds * sr));
         g.setColour (look::ink2); g.fillRect (m, base + 1, x - m, 2.0f); g.setColour (look::ink); g.fillRect (juce::jlimit (0.0f, w - 1.5f, x), 0.0f, 1.5f, base + 3);
     }
-    const int gap = total > 660 ? 120 : total > 120 ? 60 : 30;
+    const int gap = total > 660 ? 120 : total > 120 ? 60 : total > 60 ? 30 : total > 24 ? 10 : 2;
     for (int s = 0; s <= total; s += gap) { const float x = (float) (s / total) * w; if (x < w - 14 || s == 0) text (g, look::time (s), s ? x - 20 : 0, h - 14, 40, look::mute, 10.5f, s ? juce::Justification::centred : juce::Justification::left); }
 }
 
@@ -310,18 +317,19 @@ SedimentEditor::SedimentEditor (SedimentProcessor& p)
     : AudioProcessorEditor (p), proc (p), rings (p), arc (p), protect (p.apvts),
       listen ("[ LISTEN ]", "Play the track through Sediment (Space)"), openFile ("[Open track]", "Choose a WAV, AIFF or FLAC file, or drop one on the window"),
       save ("[Save result]", "Write the whole track with its returns to a WAV file"), newSeed ("[New seed]", "Roll a different set of returns"),
-      rise ("[Rise]", "Returns grow until the end of the arc, then stay"), tide ("[Tide]", "Returns swell and drain away once per arc"),
+      rise ("[Rise]", "Returns grow until the end of the arc, then stay"), tide ("[Tide]", "Returns swell and drain away once per arc"), steady ("[Steady]", "Returns at full strength from the first moment: for loops and short clips"),
       grid ("[Grid]", "Returns land on sixteenths of the DAW's tempo"), follow ("[Follow]", "Returns land on the track's own attacks: for music played without a click"),
-      hear ("[Hear]", "Hear this slice as it was"), lock ("[Lock]", "A locked slice never wears, and stays available after it leaves the memory"),
+      only ("[Returns only]", "Leave the track out and hear the returns by themselves"), hear ("[Hear]", "Hear this slice as it was"), lock ("[Lock]", "A locked slice never wears, and stays available after it leaves the memory"),
       forget ("[Forget]", "Empty the memory and listen again from nothing")
 {
     Engine::prepare (snap); addAndMakeVisible (page);
     auto add = [this] (juce::Component& c) { page.addAndMakeVisible (c); };
     add (rings); add (arc); add (protect);
     auto bar = [&] (juce::OwnedArray<Bar>& to, const char* id, const char* name, const char* tip) { add (*to.add (new Bar (p.apvts, id, name, tip))); };
-    bar (bars, "memory", "MEMORY", "How far back a return can come from"); bar (bars, "recall", "RECALL", "Right: slices that resemble the sound playing now. Left: its opposite");
+    bar (bars, "memory", "MEMORY", "How far back a return can come from: one second to three minutes"); bar (bars, "recall", "RECALL", "Right: slices that resemble the sound playing now. Left: its opposite");
     bar (bars, "erosion", "EROSION", "How much a slice loses each time it comes back"); bar (bars, "often", "HOW OFTEN", "How often Sediment steps in at the top of the arc");
-    bar (bars, "mix", "MIX", "Up to the middle, returns are added to the track. Past it, the track fades out");
+    bar (bars, "mix", "MIX", "Up to the middle, returns are added to the track. Past it, the track gives way to them while they sound");
+    bar (bars, "wait", "WAIT", "How old a sound must be before it can return. Short: glitches start at once, even on one bar. Long: only echoes from further back");
     bar (treats, "crumble", "CRUMBLE", "Drops grains out of the slice and shuffles them"); bar (treats, "silt", "SILT", "Dulls the slice, as if heard through mud");
     bar (treats, "drag", "DRAG", "Slows the slice and lowers its pitch"); bar (treats, "shear", "SHEAR", "Repeats its attack in a short stutter");
     bar (moves, "roll", "ROLL", "How many returns repeat in short pieces, in time, sometimes faster and faster. Shear already repeats, so it never rolls");
@@ -330,14 +338,14 @@ SedimentEditor::SedimentEditor (SedimentProcessor& p)
     bar (moves, "speed", "SPEED", "How many returns slow to a stop like tape, or speed up");
     bar (moves, "cut", "CUT IN", "How many returns take the track's place for a moment. The rest play along with it. In Grid, the track is always back for a protected beat");
     arcLength = std::make_unique<Bar> (p.apvts, "arclength", "ARC LENGTH", "From one to ten minutes"); add (*arcLength);
-    for (auto* b : { &listen, &openFile, &save, &newSeed, &rise, &tide, &grid, &follow, &hear, &lock, &forget }) add (*b);
+    for (auto* b : { &listen, &openFile, &save, &newSeed, &rise, &tide, &steady, &grid, &follow, &only, &hear, &lock, &forget }) add (*b);
     add (seed); seed.setEditable (true); seed.setFont (look::font (15)); seed.setColour (juce::Label::textColourId, look::ink); seed.setColour (juce::Label::textWhenEditingColourId, look::ink);
     seed.setColour (juce::TextEditor::highlightColourId, look::track); seed.setColour (juce::Label::outlineWhenEditingColourId, look::line); seed.setBorderSize ({ 0, 2, 0, 2 }); seed.setTitle ("Seed"); seed.setTooltip ("Same seed and settings, same returns. Click to type one");
 
     auto set = [this] (const char* id, float v) { auto* q = proc.apvts.getParameter (id); q->beginChangeGesture(); q->setValueNotifyingHost (q->convertTo0to1 (v)); q->endChangeGesture(); };
     seed.onTextChange = [this, set] { set ("seed", (float) juce::jlimit (0, 9999, seed.getText().retainCharacters ("0123456789").getIntValue())); };
     newSeed.onClick = [set] { set ("seed", (float) juce::Random::getSystemRandom().nextInt (10000)); };
-    rise.onClick = [set] { set ("arc", 0); }; tide.onClick = [set] { set ("arc", 1); }; grid.onClick = [set] { set ("timing", 0); }; follow.onClick = [set] { set ("timing", 1); };
+    rise.onClick = [set] { set ("arc", 0); }; tide.onClick = [set] { set ("arc", 1); }; steady.onClick = [set] { set ("arc", 2); }; only.onClick = [this, set] { set ("only", proc.apvts.getRawParameterValue ("only")->load() > 0.5f ? 0.0f : 1.0f); }; grid.onClick = [set] { set ("timing", 0); }; follow.onClick = [set] { set ("timing", 1); };
     listen.onClick = [this] { if (proc.trackLength() > 0) proc.setPlaying (! proc.isPlaying()); else openFile.triggerClick(); };
     openFile.onClick = [this] { chooser = std::make_unique<juce::FileChooser> ("Open a track", juce::File(), "*.wav;*.aif;*.aiff;*.flac");
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c) { if (c.getResult() != juce::File()) open (c.getResult()); }); };
@@ -361,14 +369,15 @@ SedimentEditor::~SedimentEditor() { stopTimer(); }
 void SedimentEditor::place()
 {
     rings.setBounds (34, 74, 750, 750); const int x = 834, w = 372; int y = 80;
-    for (auto* b : bars) { b->setBounds (x, y, w, 40); y += 50; }
+    for (auto* b : bars) { b->setBounds (x, y, w, 40); y += 50; } y -= 50;
+    bars[0]->setBounds (x, 80, 174, 40); bars[5]->setBounds (x + 198, 80, 174, 40);      // Memory and Wait share a row
     y += 14; for (int i = 0; i < 4; ++i) treats[i]->setBounds (x + (i % 2) * 198, y + (i / 2) * 48, 174, 40);
     y += 96; for (int i = 0; i < 5; ++i) moves[i]->setBounds (x + (i % 3) * 128, y + (i / 3) * 48, i == 4 ? 244 : 116, 40);
     y += 98; protect.setBounds (x, y, w, 40); y += 56;
-    const int bw = 66; rise.setBounds (x + 60, y, bw, 28); tide.setBounds (x + 60 + bw, y, bw, 28); grid.setBounds (x + 250, y - 0, 58, 28); follow.setBounds (x + 306, y, 72, 28);
+    steady.setBounds (x + 30, y, 72, 28); rise.setBounds (x + 101, y, 54, 28); tide.setBounds (x + 153, y, 52, 28); grid.setBounds (x + 256, y, 54, 28); follow.setBounds (x + 306, y, 72, 28);
     y += 34; arcLength->setBounds (x, y, w, 40); y += 48; arc.setBounds (x, y, w, 824 - y);
-    int bx = 150; listen.setBounds (bx, 14, 92, 32); bx += 94; openFile.setBounds (bx, 14, 112, 32); bx += 116; save.setBounds (bx, 14, 120, 32);
-    seed.setBounds (948, 18, 48, 24); newSeed.setBounds (1008, 14, 92, 32); hear.setBounds (34, 848, 56, 32); lock.setBounds (90, 848, 72, 32); forget.setBounds (150, 14, 220, 32);
+    int bx = 160; listen.setBounds (bx, 14, 92, 32); bx += 94; openFile.setBounds (bx, 14, 112, 32); bx += 116; save.setBounds (bx, 14, 120, 32);
+    seed.setBounds (948, 18, 48, 24); newSeed.setBounds (1008, 14, 92, 32); only.setBounds (1082, 848, 124, 32); hear.setBounds (34, 848, 56, 32); lock.setBounds (90, 848, 72, 32); forget.setBounds (160, 14, 220, 32);
 }
 
 void SedimentEditor::say (const juce::String& s) { said = s; sayTicks = 150; }
@@ -380,7 +389,9 @@ void SedimentEditor::refresh()
 {
     proc.snapshot (snap); const auto p = proc.params(); rings.update (snap, p); arc.update (snap, p);
     const bool g = p.timing == Timing::grid; if (protect.active != g) protect.active = g;
-    protect.repaint(); rise.setColour (p.arc == Arc::rise ? look::accent : look::mute); tide.setColour (p.arc == Arc::tide ? look::accent : look::mute);
+    protect.repaint(); rise.setColour (p.arc == Arc::rise ? look::accent : look::mute); tide.setColour (p.arc == Arc::tide ? look::accent : look::mute); steady.setColour (p.arc == Arc::steady ? look::accent : look::mute);
+    only.setColour (proc.apvts.getRawParameterValue ("only")->load() > 0.5f ? look::accent : look::mute); arcLength->setEnabled (p.arc != Arc::steady); arcLength->setAlpha (p.arc == Arc::steady ? 0.35f : 1.0f);
+    levelIn = std::max (proc.takePeakIn(), levelIn * 0.88f); levelOut = std::max (proc.takePeakOut(), levelOut * 0.88f);
     grid.setColour (g ? look::accent : look::mute); follow.setColour (g ? look::mute : look::accent);
     listen.setText (proc.isPlaying() ? "[ STOP ]" : "[ LISTEN ]"); listen.setColour (proc.isPlaying() ? look::accent : look::ink);
     if (forgetArmed && --forgetTicks <= 0) forgetArmed = false;
@@ -404,18 +415,23 @@ void SedimentEditor::refresh()
         lock.setText (s->locked ? "[Unlock]" : "[Lock]"); lock.setColour (s->locked ? look::accent : look::ink);
     }
     else if (snap.full) infoText = "Sediment remembers the first 20 minutes. After that the track passes through.";
-    else if (snap.slices.empty() && ! proc.standalone()) infoText = "Play the song once from the start. After that, loops, jumps and exports all give the same returns.";
+    else if (snap.slices.empty() && ! proc.standalone()) infoText = "Press play in your DAW. Returns start as soon as there is something to bring back.";
     else infoText = juce::StringArray { "rim = now", "centre = oldest", "once round = one bar", "blue = pitched", "red = already returned", "circle = locked", "click a slice to pick it" }.joinIntoString (dot);
     page.repaint();
 }
 
 void SedimentEditor::paintPage (juce::Graphics& g)
 {
-    g.fillAll (look::bg); text (g, "SEDIMENT", 34, 19, 100, look::ink, 17, juce::Justification::left, true); text (g, juce::String (JucePlugin_VersionString).upToLastOccurrenceOf (".", false, false), 114, 21, 40, look::mute, 12);
+    g.fillAll (look::bg); text (g, "SEDIMENT", 34, 19, 100, look::ink, 17, juce::Justification::left, true); text (g, juce::String (JucePlugin_VersionString), 114, 21, 40, look::mute, 12);
     const float x = proc.standalone() ? 490.0f : 390.0f; text (g, timeText, x, 16, 60, look::ink, 20); text (g, barText, x + 62, 21, 90, look::mute, 13); text (g, returnsText, x + 160, 21, 170, look::mute, 13);
+    for (int i = 0; i < 2; ++i)                                                 // in and out, so a silent track is easy to tell from a silent plugin
+    {
+        const float v = i ? levelOut : levelIn, top = 18.0f + (float) i * 14, on = juce::jlimit (0.0f, 1.0f, (juce::Decibels::gainToDecibels (v, -60.0f) + 60.0f) / 60.0f);
+        text (g, i ? "OUT" : "IN", 790, top - 4, 30, look::mute, 10.5f); g.setColour (look::track); g.fillRect (816.0f, top, 70.0f, 5.0f); g.setColour (v > 1.0f ? look::accent : look::ink); g.fillRect (816.0f, top, 70.0f * on, 5.0f);
+    }
     text (g, "SEED", 912, 22, 40, look::mute, 12); text (g, "TAKE", 1118, 22, 40, look::mute, 12); text (g, takeText, 1158, 19, 60, look::ink, 16);
     g.setColour (look::line); g.fillRect (834.0f, 336.0f, 372.0f, 1.0f); g.fillRect (834.0f, (float) protect.getBottom() + 8, 372.0f, 1.0f);
-    text (g, "ARC", 834, (float) rise.getY() + 5, 40, look::mute, 12); text (g, "TIMING", 1034, (float) rise.getY() + 5, 60, look::mute, 12);
+    text (g, "ARC", 834, (float) rise.getY() + 5, 40, look::mute, 12); text (g, "TIMING", 1040, (float) rise.getY() + 5, 60, look::mute, 12);
     text (g, infoText, lock.isVisible() ? 172.0f : 34.0f, 855, 1170, lock.isVisible() || sayTicks > 0 ? look::ink : look::mute, 13);
 }
 void SedimentEditor::paint (juce::Graphics& g) { g.fillAll (look::bg); }

@@ -37,6 +37,8 @@ public:
     void lockSlice (std::int64_t start, bool on);
     void hearSlice (std::int64_t start);
     void forget();                              // empties the memory
+    float takePeakIn() { return peakIn.exchange (0.0f); }          // since last asked
+    float takePeakOut() { return peakOut.exchange (0.0f); }
     bool isPlaying() const { return playingNow.load(); }
     bool memoryIsSaved() const { return ! unsaved(); }
 
@@ -57,7 +59,7 @@ public:
 private:
     struct Keeper;                              // background thread: spare memory for recording, and saving
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
-    void run (juce::AudioBuffer<float>&, float mix);
+    void run (juce::AudioBuffer<float>&, float mix, bool returnsOnly);
     void replaceEngine (std::unique_ptr<sediment::Engine>);
     void loadMemory (const juce::ValueTree&);
     void takeId (const juce::String&);
@@ -69,7 +71,7 @@ private:
     juce::SpinLock engineLock;
     std::unique_ptr<sediment::Engine> engine;
     juce::CriticalSection engineSwap;           // keeps the engine alive for the background thread
-    std::atomic<bool> playingNow { false };
+    std::atomic<bool> playingNow { false }; std::atomic<float> peakIn { 0 }, peakOut { 0 };
 
     juce::String memoryId; std::atomic<std::uint32_t> savedVersion { 0 }; std::atomic<bool> wantSave { false };
     juce::ValueTree waiting;                    // a saved memory that can't be loaded until the sample rate is known
@@ -77,7 +79,7 @@ private:
     juce::File trackFile; juce::AudioBuffer<float> track;
     std::atomic<bool> trackPlaying { false }; std::atomic<std::int64_t> trackPosition { 0 };
 
-    std::array<std::atomic<float>*, 17> raw {}; std::array<std::atomic<float>*, 16> rawProtect {};
+    std::array<std::atomic<float>*, 19> raw {}; std::array<std::atomic<float>*, 16> rawProtect {};
     std::unique_ptr<Keeper> keeper;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SedimentProcessor)
 };

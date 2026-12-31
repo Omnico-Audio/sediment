@@ -19,15 +19,25 @@ If you change the music, play the changed part through again. If you jump into a
 
 No DAW handy? Open the standalone app, drop a track on it and press Listen. Save result writes a WAV.
 
+## Short clips and whole songs
+
+**A clip or a loop.** The starting settings work at once: Arc on Steady, Wait at 0.25 s. The first return comes within about a bar. For tight stutters, set Wait to 0.1 s and Memory to a second or two. A loop that repeats in the arrangement repeats its glitches exactly; press New seed for a different set.
+
+**A whole song.** Set Arc to Rise or Tide, and raise Wait to 4 s or more so that only older moments come back.
+
+The IN and OUT meters at the top show sound arriving and leaving. If IN stays empty, nothing is reaching the plugin.
+
 ## Controls
 
 | Control | What it does |
 | --- | --- |
-| Memory | How far back a return can come from, 0:30 to 3:00 |
+| Memory | How far back a return can come from, 1 second to 3:00 |
+| Wait | How old a sound must be before it can return, 0.1 to 8 seconds |
 | Recall | Right: slices that resemble the sound playing now. Left: its opposite |
 | Erosion | How much a slice loses each time it returns |
 | How often | How often Sediment steps in at the top of the arc |
-| Mix | Up to 50%, returns are added to the track. Past that, the track fades out |
+| Mix | Up to 50%, returns are added to the track. Past that, the track gives way to them while they sound. It never goes silent |
+| Returns only | Leaves the track out, so you hear the returns by themselves |
 | Crumble, Silt, Drag, Shear | How often each treatment is chosen: grains drop out; muffled; slower and lower; a short stutter |
 | Roll | How many returns repeat in short pieces, in time, sometimes faster or quieter with each repeat. Shear already repeats, so it never rolls |
 | Reverse | How many returns play backwards and arrive at their attack |
@@ -35,8 +45,8 @@ No DAW handy? Open the standalone app, drop a track on it and press Listen. Save
 | Speed | How many returns slow to a stop like tape, or speed up |
 | Cut in | How many returns take the track's place for a moment. The rest play along with it. In Grid, the track is always back for a protected beat |
 | Protected beats | Steps where Sediment never steps in (Grid only) |
-| Arc | Rise grows, then stays. Tide swells and drains once per arc |
-| Arc length | 1 to 10 minutes. If the song is shorter than the arc, shorten the arc to hear its top |
+| Arc | Steady is at full strength from the first moment. Rise grows, then stays. Tide swells and drains once per arc |
+| Arc length | For Rise and Tide, 1 to 10 minutes. If the song is shorter than the arc, shorten the arc to hear its top |
 | Timing | Grid lands on the DAW's sixteenths. Follow lands on the track's own attacks, for music played without a click |
 | Seed | Same seed and settings, same returns |
 | Take | A short code for the whole set of returns. Two plays with the same code used the same returns |
