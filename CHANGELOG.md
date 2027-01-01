@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 (preview)
+
+Replaces 0.2.0. Projects made with it open as they were.
+
+- Chosen layers only: a switch under the controls. While it is on, click layers in the rings to choose them, and every glitch comes from those. Click one again to let it go, or Clear for all. With none chosen, or the switch off, glitches come from the whole memory as before. The choice is saved with the project.
+
 ## 0.2.0 (preview)
 
 Installs beside 0.1 as its own plugin; 0.1 is left as it was.

@@ -9,8 +9,8 @@ namespace
 juce::CriticalSection idLock;
 std::set<juce::String>& idsInUse() { static std::set<juce::String> ids; return ids; }
 
-enum { pMemory, pRecall, pErosion, pOften, pMix, pCrumble, pSilt, pDrag, pShear, pArc, pArcLength, pTiming, pRoll, pReverse, pPitch, pSpeed, pCut, pWait, pOnly, pSlow, pBreak };
-const char* const ids[] = { "memory", "recall", "erosion", "often", "mix", "crumble", "silt", "drag", "shear", "arc", "arclength", "timing", "roll", "reverse", "pitch", "speed", "cut", "wait", "only", "slow", "break" };
+enum { pMemory, pRecall, pErosion, pOften, pMix, pCrumble, pSilt, pDrag, pShear, pArc, pArcLength, pTiming, pRoll, pReverse, pPitch, pSpeed, pCut, pWait, pOnly, pSlow, pBreak, pChosen };
+const char* const ids[] = { "memory", "recall", "erosion", "often", "mix", "crumble", "silt", "drag", "shear", "arc", "arclength", "timing", "roll", "reverse", "pitch", "speed", "cut", "wait", "only", "slow", "break", "chosen" };
 } // namespace
 
 struct SedimentProcessor::Keeper final : juce::Thread
@@ -52,6 +52,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SedimentProcessor::layout()
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { "wait", 1 }, "Wait", wait, 0.25f, AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, v < 1.0f ? 2 : 1) + " s"; })));
     }
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "only", 1 }, "Returns only", false));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "chosen", 1 }, "Chosen layers only", false));
     number ("recall", "Recall", -100, 100, 1, 72, [] (float v) { const int r = roundToInt (v); return r > 8 ? "similar " + String (r) : r < -8 ? "contrast " + String (-r) : String ("anything"); });
     number ("erosion", "Erosion", 0, 100, 1, 34, percent);
     number ("often", "How often", 0, 100, 1, 62, percent);
@@ -102,6 +103,7 @@ Params SedimentProcessor::params() const
     p.arc = (Arc) juce::jlimit (0, 2, juce::roundToInt (v (pArc))); p.arcSeconds = v (pArcLength);
     p.timing = v (pTiming) > 0.5f ? Timing::follow : Timing::grid;
     p.seed = (int) std::lround (apvts.getRawParameterValue ("seed")->load());
+    p.chosenOnly = v (pChosen) > 0.5f;
     p.protectedSteps = 0;
     for (size_t i = 0; i < 16; ++i) if (rawProtect[i]->load() > 0.5f) p.protectedSteps |= 1u << i;
     return p;
@@ -196,6 +198,8 @@ void SedimentProcessor::run (juce::AudioBuffer<float>& buffer, float mix, bool r
 //======================================================================================= screen
 void SedimentProcessor::snapshot (Snapshot& s) { const juce::SpinLock::ScopedLockType sl (engineLock); if (engine) engine->fillSnapshot (s); }
 void SedimentProcessor::lockSlice (std::int64_t start, bool on) { const juce::SpinLock::ScopedLockType sl (engineLock); if (engine) engine->requestLock (start, on); updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true)); }
+void SedimentProcessor::chooseSlice (std::int64_t start, bool on) { { const juce::SpinLock::ScopedLockType sl (engineLock); if (engine) engine->requestChoice (start, on); } updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true)); }
+void SedimentProcessor::chooseNone() { { const juce::SpinLock::ScopedLockType sl (engineLock); if (engine) engine->requestNoChoices(); } updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true)); }
 void SedimentProcessor::hearSlice (std::int64_t start) { const juce::SpinLock::ScopedLockType sl (engineLock); if (engine) engine->requestHear (start); }
 void SedimentProcessor::forget()
 {
@@ -254,12 +258,13 @@ void SedimentProcessor::getStateInformation (juce::MemoryBlock& dest)
     if (standalone()) state.setProperty ("track", trackFile.getFullPathName(), nullptr);
     if (engine != nullptr)
     {
-        std::vector<Step> steps; std::vector<std::int64_t> locks; std::vector<std::pair<std::int64_t, std::int64_t>> runs;
-        { const juce::SpinLock::ScopedLockType sl (engineLock); steps = engine->steps(); locks = engine->locks(); runs = engine->heardRuns(); }
+        std::vector<Step> steps; std::vector<std::int64_t> locks, choices; std::vector<std::pair<std::int64_t, std::int64_t>> runs;
+        { const juce::SpinLock::ScopedLockType sl (engineLock); steps = engine->steps(); locks = engine->locks(); choices = engine->choices(); runs = engine->heardRuns(); }
         juce::ValueTree m ("MEMORY");
         m.setProperty ("id", memoryId, nullptr); m.setProperty ("rate", engine->sampleRate(), nullptr);
         juce::StringArray a; for (const auto& r : runs) a.add (juce::String (r.first) + "-" + juce::String (r.second)); m.setProperty ("heard", a.joinIntoString (" "), nullptr);
         a.clear(); for (auto x : locks) a.add (juce::String (x)); m.setProperty ("locks", a.joinIntoString (" "), nullptr);
+        a.clear(); for (auto x : choices) a.add (juce::String (x)); m.setProperty ("choices", a.joinIntoString (" "), nullptr);
         juce::MemoryOutputStream s; for (const auto& x : steps) { s.writeInt64 (x.at); s.writeInt (x.bar); s.writeInt (x.inBar); }
         m.setProperty ("steps", s.getMemoryBlock().toBase64Encoding(), nullptr);
         state.appendChild (m, nullptr);
@@ -288,13 +293,15 @@ void SedimentProcessor::loadMemory (const juce::ValueTree& m)
 {
     const auto id = m.getProperty ("id").toString();
     if (! juce::Uuid (id).toString().equalsIgnoreCase (id)) return;         // not one of our names, so not one of our files
-    std::vector<std::int64_t> locks; for (const auto& s : juce::StringArray::fromTokens (m.getProperty ("locks").toString(), " ", "")) if (s.isNotEmpty()) locks.push_back (s.getLargeIntValue());
+    auto starts = [&m] (const char* name) { std::vector<std::int64_t> v; for (const auto& s : juce::StringArray::fromTokens (m.getProperty (name).toString(), " ", "")) if (s.isNotEmpty()) v.push_back (s.getLargeIntValue()); return v; };
+    const auto locks = starts ("locks"); auto choices = starts ("choices");
+    if (std::abs ((double) m.getProperty ("rate") - engine->sampleRate()) >= 0.5) choices.clear();     // they name samples at another rate: nothing would ever match, so nothing would return
 
     auto e = std::make_unique<Engine> (engine->sampleRate());
-    e->setLocks (locks);
+    e->setLocks (locks); e->setChoices (choices);
     if (id == memoryId && engine->heardUntil() > 0)     // undo in the DAW, for instance: the memory is already here
     {
-        const juce::SpinLock::ScopedLockType sl (engineLock); engine->setLocks (locks); return;
+        const juce::SpinLock::ScopedLockType sl (engineLock); engine->setLocks (locks); engine->setChoices (choices); return;
     }
     const auto file = memoryFolder().getChildFile (id + ".wav"); bool loaded = false;
     if (std::abs ((double) m.getProperty ("rate") - engine->sampleRate()) < 0.5 && file.existsAsFile())
@@ -367,7 +374,7 @@ bool SedimentProcessor::loadTrack()
 juce::String SedimentProcessor::saveResult (const juce::File& file)
 {
     if (engine == nullptr || track.getNumSamples() == 0) return "Open a track first.";
-    const double rate = engine->sampleRate(); Engine e (rate); e.setLocks (engine->locks()); const auto p = params(); const float mix = raw[pMix]->load() * 0.01f;
+    const double rate = engine->sampleRate(); Engine e (rate); e.setLocks (engine->locks()); e.setChoices (engine->choices()); const auto p = params(); const float mix = raw[pMix]->load() * 0.01f;
     const int length = track.getNumSamples(), late = e.latency(), tail = (int) (2.5 * rate);
     juce::AudioBuffer<float> all (2, length + late + tail); all.clear();
     for (int c = 0; c < 2; ++c) all.copyFrom (c, 0, track, c, 0, length);

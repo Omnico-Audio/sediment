@@ -40,6 +40,7 @@ The IN and OUT meters at the top show sound arriving and leaving. If IN stays em
 | Slow | Plays every return slower, lower and longer, down to a fifth of its speed. Rolls run down instead of speeding up. The track itself keeps its speed. With Cut in at 100%, the track itself seems to break and slow down |
 | Mix | Up to 50%, returns are added to the track. Past that, the track gives way to them while they sound. It never goes silent |
 | Returns only | Leaves the track out, so you hear the returns by themselves |
+| Chosen layers only | On: glitches come only from the layers you click in the rings. Off: they come from the whole memory |
 | Crumble, Silt, Drag, Shear | How often each treatment is chosen: grains drop out; muffled; slower and lower; a short stutter |
 | Roll | How many returns repeat in short pieces, in time, sometimes faster or quieter with each repeat. Shear already repeats, so it never rolls |
 | Reverse | How many returns play backwards and arrive at their attack |
@@ -60,6 +61,8 @@ Drag a control right or up for more, left or down for less. Hold Shift for finer
 ## Reading the rings
 
 The rim is now and the centre is the oldest sound. Once round is one bar. Dark to pale is dark to bright, blue is pitched, and red has already returned. Click a slice to hear it or lock it. A locked slice never wears, and stays available after it leaves the memory.
+
+**Choosing layers.** Turn on Chosen layers only, then click the layers you want. They keep their colour and gain an outline, and the rest fade. Click one again to let it go, or Clear to let go of all of them. While none are chosen, glitches come from the whole memory. A chosen layer can return only after the point in the song where it plays, so choose early ones for glitches throughout. It stays available however short Memory is, and Erosion sets how worn it gets, without ever wearing it away.
 
 ## Good to know
 

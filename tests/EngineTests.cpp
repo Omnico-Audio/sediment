@@ -219,6 +219,20 @@ int main (int argc, char** argv)
         std::printf ("\n");
     }
     if (part == "all" || part == "rest")
+    {   // chosen slices
+        const Song song = makeSong (48000, 40, 124, 5); const auto end = (std::int64_t) song.l.size(); Params p; p.arc = Arc::steady; p.often = 90; p.erosion = 90; p.memorySeconds = 10;
+        Engine e (48000); Player o (e, song, p); o.run (0, end, 512); const auto all = e.take(); const auto a = e.slices()[2].start, b = e.slices()[9].start;
+        e.requestChoice (a, true); e.requestChoice (b, true); o.run (0, 512, 512); check (e.take() == all, "choosing slices changes nothing while the switch is off");
+        o.p.chosenOnly = true; o.run (0, 512, 512); int fromA = 0, fromB = 0, late = 0; bool only = true, after = true, worn = true;
+        for (const auto& x : e.events()) { fromA += x.source == a; fromB += x.source == b; only = only && (x.source == a || x.source == b); after = after && x.at - x.source >= p.waitSeconds * 48000 - 1; worn = worn && x.left >= o.p.chosenFloor() - 1e-6f; late += x.at > 30 * 48000; }
+        std::printf ("chosen: %d and %d returns, %d in the last ten seconds\n", fromA, fromB, late);
+        check (only && fromA * 4 > fromB && fromB * 4 > fromA, "with it on, returns come only from the chosen slices"); check (after, "and never before those have played"); check (late > 3 && worn, "they outlive a short memory and never wear away");
+        const auto take = e.take(); Player again (e, song, o.p); again.run (0, end, 512);
+        { Engine f (48000); f.setChoices (e.choices()); Player q (f, song, o.p); q.run (0, end, 333); check (f.take() == take && difference (q, again, (size_t) e.latency()) < rounding, "a fresh start with the same choices sounds the same"); }
+        e.requestChoice (a, false); o.run (0, 512, 512); only = ! e.events().empty(); for (const auto& x : e.events()) only = only && x.source == b; check (only, "a slice can be let go");
+        e.requestNoChoices(); o.run (0, 512, 512); check (e.take() == all, "with none chosen, all of them return again");
+    }
+    if (part == "all" || part == "rest")
     {   // short pieces: one bar, two bars, a loop, and every Mix setting
         const Song song = makeSong (48000, 8, 120, 11); const std::int64_t bar = 96000; Params p; p.arc = Arc::steady;
         for (const auto timing : { Timing::grid, Timing::follow })

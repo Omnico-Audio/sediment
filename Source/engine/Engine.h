@@ -1,5 +1,6 @@
 #pragma once
 #include "Fft.h"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -48,12 +49,16 @@ struct Params
     float arcSeconds = 300.0f;                  // 60..600
     Timing timing = Timing::grid;
     int seed = 1234;
+    bool chosenOnly = false;                    // returns come only from the chosen slices; with none chosen, from all of them
+
+    /** Chosen slices return over and over, so they wear down to this and no further: Erosion still sets how worn they get. */
+    float chosenFloor() const { return 1.0f - 0.92f * erosion * 0.01f; }
 
     bool operator== (const Params& o) const
     {
         return memorySeconds == o.memorySeconds && waitSeconds == o.waitSeconds && recall == o.recall && erosion == o.erosion && often == o.often && treat == o.treat
             && slow == o.slow && breakage == o.breakage && moves == o.moves && cut == o.cut
-            && protectedSteps == o.protectedSteps && arc == o.arc && arcSeconds == o.arcSeconds && timing == o.timing && seed == o.seed;
+            && protectedSteps == o.protectedSteps && arc == o.arc && arcSeconds == o.arcSeconds && timing == o.timing && seed == o.seed && chosenOnly == o.chosenOnly;
     }
     bool operator!= (const Params& o) const { return ! (*this == o); }
 };
@@ -65,7 +70,7 @@ struct Slice
     float bright = 0, pitch = 0, tonal = 0, loud = 0;   // 0..1
     float hz = 0, rms = 0;
     float left = 1;                             // what the plan has left of it so far
-    bool locked = false;
+    bool locked = false, chosen = false;
 };
 
 struct Event
@@ -107,6 +112,7 @@ struct Snapshot
     std::int64_t position = 0, heardUntil = 0;
     double barStart = 0, barLength = 1;         // samples, the bar at the playhead
     std::uint32_t take = 0;
+    int chosen = 0;                             // how many slices are chosen, heard yet or not
     bool full = false;
     double sampleRate = 48000;
 };
@@ -142,6 +148,12 @@ public:
     void requestLock (std::int64_t sliceStart, bool on);
     void setLocks (const std::vector<std::int64_t>&);           // not while process() runs
     std::vector<std::int64_t> locks() const;
+
+    // Chosen slices, the same way. They count only while Params::chosenOnly is on. Like locked ones, they outlive the memory.
+    void requestChoice (std::int64_t sliceStart, bool on);
+    void requestNoChoices();
+    void setChoices (const std::vector<std::int64_t>&);         // not while process() runs
+    std::vector<std::int64_t> choices() const;
 
     /** Plays one slice by itself, for [Hear]. Safe from one other thread. */
     void requestHear (std::int64_t sliceStart) { hearRequest.store (sliceStart); }
@@ -201,8 +213,19 @@ private:
     float levelAt (std::int64_t) const;
     float arcAt (std::int64_t at) const;
     int firstSliceAtOrAfter (std::int64_t) const;
-    bool isLocked (std::int64_t) const;
-    void applyLocks();
+    struct Marks                                // slices the user has marked, by start
+    {
+        std::array<std::int64_t, maxLocks> at {}; int n = 0;
+        bool has (std::int64_t s) const { return std::find (at.begin(), at.begin() + n, s) != at.begin() + n; }
+        void set (std::int64_t s, bool on);
+        void setAll (const std::vector<std::int64_t>&);
+        std::vector<std::int64_t> list() const { return { at.begin(), at.begin() + n }; }
+    };
+    void mark (Slice& s) const { s.locked = locked.has (s.start); s.chosen = chosen.has (s.start); }
+    void request (std::int64_t);
+    void applyMarks();
+    bool choosing() const { return par.chosenOnly && chosen.n > 0; }
+    void wear (Slice&) const;
 
     // sound
     void render (std::int64_t position, float* l, float* r, float* duck, float* under, int n);
@@ -233,7 +256,7 @@ private:
     std::vector<Slice> sl;
     std::vector<Event> ev;
     std::vector<Step> st;
-    std::array<std::int64_t, maxLocks> lockAt {}; int numLocks = 0;
+    Marks locked, chosen;
     std::int64_t planned = 0;                   // everything before this is planned
     Params par; bool dirty = true; int sinceReplan = 1 << 20;
 
@@ -245,8 +268,8 @@ private:
     float mixNow = -1, onlyNow = -1;
 
     std::atomic<std::int64_t> hearRequest { -1 };
-    static constexpr int lockQueue = 32;
-    std::array<std::atomic<std::int64_t>, lockQueue> lockRequests; std::atomic<int> lockWrite { 0 }; int lockRead = 0;
+    static constexpr int markQueue = 64;        // each request: 0 forgets the choices, otherwise 2 * (start + 1), plus 1 for a choice, negative for off
+    std::array<std::atomic<std::int64_t>, markQueue> markRequests; std::atomic<int> markWrite { 0 }; int markRead = 0;
     double barStart = 0, barLength = 1;
 };
 } // namespace sediment

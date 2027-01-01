@@ -35,6 +35,8 @@ public:
     sediment::Params params() const;
     void snapshot (sediment::Snapshot&);
     void lockSlice (std::int64_t start, bool on);
+    void chooseSlice (std::int64_t start, bool on);
+    void chooseNone();
     void hearSlice (std::int64_t start);
     void forget();                              // empties the memory
     float takePeakIn() { return peakIn.exchange (0.0f); }          // since last asked
@@ -79,7 +81,7 @@ private:
     juce::File trackFile; juce::AudioBuffer<float> track;
     std::atomic<bool> trackPlaying { false }; std::atomic<std::int64_t> trackPosition { 0 };
 
-    std::array<std::atomic<float>*, 21> raw {}; std::array<std::atomic<float>*, 16> rawProtect {};
+    std::array<std::atomic<float>*, 22> raw {}; std::array<std::atomic<float>*, 16> rawProtect {};
     std::unique_ptr<Keeper> keeper;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SedimentProcessor)
 };

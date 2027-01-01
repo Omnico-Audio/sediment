@@ -72,6 +72,7 @@ private:
     void drawRings();
     double sliceTurns (size_t) const;
     juce::Path arcShape (double from, double to, float rOut, float rIn, bool taper) const;
+    bool choosing() const { return par.chosenOnly && snap->chosen > 0; }
     const sediment::Snapshot* snap = nullptr; sediment::Params par;
     std::vector<float> left;                    // of each slice, at the playhead
     juce::Image cache; juce::int64 cacheKey = -1; float cacheScale = 0;
@@ -119,7 +120,7 @@ private:
     Page page { *this };
     Rings rings; ArcPanel arc; Protect protect;
     juce::OwnedArray<Bar> bars, treats, moves; std::unique_ptr<Bar> arcLength;
-    WordButton listen, openFile, save, newSeed, rise, tide, steady, grid, follow, only, hear, lock, forget;
+    WordButton listen, openFile, save, newSeed, rise, tide, steady, grid, follow, only, hear, lock, forget, chosen, clear;
     juce::Label seed;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TooltipWindow tips { this, 600 };

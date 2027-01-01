@@ -131,11 +131,12 @@ void Rings::update (const Snapshot& s, const Params& p)
     {
         if (e.at > s.position) break;
         const auto it = std::lower_bound (s.slices.begin(), s.slices.end(), e.source, [] (const Slice& a, std::int64_t v) { return a.start < v; });
-        if (it != s.slices.end() && it->start == e.source) { left[(size_t) (it - s.slices.begin())] *= it->locked ? 0.999f : keep; ++seen; }
+        if (it != s.slices.end() && it->start == e.source) { left[(size_t) (it - s.slices.begin())] *= it->locked ? 0.999f : keep; ++seen; if (choosing() && it->chosen) left[(size_t) (it - s.slices.begin())] = std::max (p.chosenFloor(), left[(size_t) (it - s.slices.begin())]); }
     }
     // the rings only change when a bar ends, something returns, or a setting does
     juce::int64 key = (juce::int64) std::llround (s.barStart / 64) * 31 + seen; for (auto v : { (juce::int64) s.slices.size(), (juce::int64) s.take, (juce::int64) p.memorySeconds, (juce::int64) p.erosion }) key = key * 1000003 + v;
-    for (const auto& x : s.slices) if (x.locked) key = key * 31 + x.start;
+    for (const auto& x : s.slices) { if (x.locked) key = key * 31 + x.start; if (choosing() && x.chosen) key = key * 37 + x.start; }
+    key = key * 2 + (choosing() ? 1 : 0);
     if (key != cacheKey) { cacheKey = key; cache = {}; }
     repaint();
 }
@@ -155,7 +156,7 @@ void Rings::drawRings()
         const auto& s = snap->slices[i]; const int ring = ringOf (s.start);
         if (ring < 1 || ring > view + 1) continue;
         const double t = turns (s.start), from = t - std::floor (t), len = sliceTurns (i); const float out = radius (ring - 1), in = radius (ring), h = (0.35f + 0.65f * s.loud) * (out - in);
-        const float dim = ring > memory + 1 && ! s.locked ? 0.18f : 1.0f, l = left[i];
+        const float dim = choosing() ? (s.chosen ? 1.0f : 0.18f) : ring > memory + 1 && ! s.locked ? 0.18f : 1.0f, l = left[i];
         const auto c = look::stone (s);
         if (l >= 0.9995f) { g.setColour (c.withAlpha (dim)); g.fillPath (arcShape (from, from + len, in + h, in, true)); }
         else
@@ -168,6 +169,7 @@ void Rings::drawRings()
                 g.fillPath (arcShape (a, b, in + (gone ? 0.25f : 1.0f) * h, in, false));
             }
         }
+        if (choosing() && s.chosen) { g.setColour (look::ink); g.strokePath (arcShape (from, from + len, out, in, false), juce::PathStrokeType (1.4f)); }
         if (s.locked) { const auto q = point (from + std::min (0.02, len / 2), (in + out) / 2); g.setColour (look::ink); g.drawEllipse (q.x - 8, q.y - 8, 16, 16, 1.6f); }
     }
     for (int s = 30; s < (int) par.memorySeconds; s += 30)
@@ -283,6 +285,8 @@ void Rings::mouseDown (const juce::MouseEvent& e)
             if (off < sliceTurns (i) + 0.01 && away < best) { best = away; selected = s.start; }
         }
     }
+    if (par.chosenOnly)                                                         // a click switches a layer on or off
+        if (const auto* s = selectedSlice()) { const bool on = ! s->chosen; proc.chooseSlice (s->start, on); if (! on) selected = -1; }
     if (onSelect) onSelect();
 }
 
@@ -330,7 +334,9 @@ SedimentEditor::SedimentEditor (SedimentProcessor& p)
       rise ("[Rise]", "Returns grow until the end of the arc, then stay"), tide ("[Tide]", "Returns swell and drain away once per arc"), steady ("[Steady]", "Returns at full strength from the first moment: for loops and short clips"),
       grid ("[Grid]", "Returns land on sixteenths of the DAW's tempo"), follow ("[Follow]", "Returns land on the track's own attacks: for music played without a click"),
       only ("[Returns only]", "Leave the track out and hear the returns by themselves"), hear ("[Hear]", "Hear this slice as it was"), lock ("[Lock]", "A locked slice never wears, and stays available after it leaves the memory"),
-      forget ("[Forget]", "Empty the memory and listen again from nothing")
+      forget ("[Forget]", "Empty the memory and listen again from nothing"),
+      chosen ("[Chosen layers only]", "On: glitches come only from the layers you click in the rings. Click a layer again to let it go. Off: they come from the whole memory"),
+      clear ("[Clear]", "Let go of every chosen layer")
 {
     Engine::prepare (snap); addAndMakeVisible (page);
     auto add = [this] (juce::Component& c) { page.addAndMakeVisible (c); };
@@ -350,7 +356,7 @@ SedimentEditor::SedimentEditor (SedimentProcessor& p)
     bar (moves, "speed", "SPEED", "slows or speeds up", "How many returns slow to a stop like tape, or speed up");
     bar (moves, "cut", "CUT IN", "replaces the track for a moment", "How many returns take the track's place for a moment. The rest play along with it. In Grid, the track is always back for a protected beat");
     arcLength = std::make_unique<Bar> (p.apvts, "arclength", "ARC LENGTH", "how long Rise and Tide take to build", "From one to ten minutes"); add (*arcLength);
-    for (auto* b : { &listen, &openFile, &save, &newSeed, &rise, &tide, &steady, &grid, &follow, &only, &hear, &lock, &forget }) add (*b);
+    for (auto* b : { &listen, &openFile, &save, &newSeed, &rise, &tide, &steady, &grid, &follow, &only, &hear, &lock, &forget, &chosen, &clear }) add (*b);
     add (seed); seed.setEditable (true); seed.setFont (look::font (15)); seed.setColour (juce::Label::textColourId, look::ink); seed.setColour (juce::Label::textWhenEditingColourId, look::ink);
     seed.setColour (juce::TextEditor::highlightColourId, look::track); seed.setColour (juce::Label::outlineWhenEditingColourId, look::line); seed.setBorderSize ({ 0, 2, 0, 2 }); seed.setTitle ("Seed"); seed.setTooltip ("Same seed and settings, same returns. Click to type one");
 
@@ -368,6 +374,12 @@ SedimentEditor::SedimentEditor (SedimentProcessor& p)
     hear.onClick = [this] { if (rings.selected >= 0) proc.hearSlice (rings.selected); };
     lock.onClick = [this] { if (const auto* s = rings.selectedSlice()) proc.lockSlice (s->start, ! s->locked); };
     forget.onClick = [this] { if (forgetArmed) { proc.forget(); forgetArmed = false; rings.selected = -1; say ("Forgotten. Play the song from the start."); } else { forgetArmed = true; forgetTicks = 90; } };
+    chosen.onClick = [this, set]
+    {
+        const bool on = proc.apvts.getRawParameterValue ("chosen")->load() < 0.5f; set ("chosen", on ? 1.0f : 0.0f);
+        if (on && snap.chosen == 0 && rings.selectedSlice() != nullptr) proc.chooseSlice (rings.selected, true);      // the one already picked is the one meant
+    };
+    clear.onClick = [this] { proc.chooseNone(); rings.selected = -1; };
     rings.onSelect = [this] { refresh(); };
 
     const bool alone = p.standalone(); listen.setVisible (alone); openFile.setVisible (alone); save.setVisible (alone); forget.setVisible (! alone);
@@ -391,7 +403,7 @@ void SedimentEditor::place()
     steady.setBounds (x + 30, y, 72, 28); rise.setBounds (x + 101, y, 54, 28); tide.setBounds (x + 153, y, 52, 28); grid.setBounds (x + 256, y, 54, 28); follow.setBounds (x + 306, y, 72, 28);
     y += 34; arcLength->setBounds (x, y, w, 44); y += 48; arc.setBounds (x, y, w, 824 - y);
     int bx = 160; listen.setBounds (bx, 14, 92, 32); bx += 94; openFile.setBounds (bx, 14, 112, 32); bx += 116; save.setBounds (bx, 14, 120, 32);
-    seed.setBounds (948, 18, 48, 24); newSeed.setBounds (1008, 14, 92, 32); only.setBounds (1082, 848, 124, 32); hear.setBounds (34, 848, 56, 32); lock.setBounds (90, 848, 72, 32); forget.setBounds (160, 14, 220, 32);
+    seed.setBounds (948, 18, 48, 24); newSeed.setBounds (1008, 14, 92, 32); only.setBounds (1082, 848, 124, 32); chosen.setBounds (908, 848, 168, 32); clear.setBounds (842, 848, 64, 32); hear.setBounds (34, 848, 56, 32); lock.setBounds (90, 848, 72, 32); forget.setBounds (160, 14, 220, 32);
 }
 
 void SedimentEditor::say (const juce::String& s) { said = s; sayTicks = 150; }
@@ -405,6 +417,7 @@ void SedimentEditor::refresh()
     const bool g = p.timing == Timing::grid; if (protect.active != g) protect.active = g;
     protect.repaint(); rise.setColour (p.arc == Arc::rise ? look::accent : look::mute); tide.setColour (p.arc == Arc::tide ? look::accent : look::mute); steady.setColour (p.arc == Arc::steady ? look::accent : look::mute);
     only.setColour (proc.apvts.getRawParameterValue ("only")->load() > 0.5f ? look::accent : look::mute); arcLength->setEnabled (p.arc != Arc::steady); arcLength->setAlpha (p.arc == Arc::steady ? 0.35f : 1.0f);
+    chosen.setColour (p.chosenOnly ? look::accent : look::mute); clear.setVisible (p.chosenOnly && snap.chosen > 0);
     levelIn = std::max (proc.takePeakIn(), levelIn * 0.88f); levelOut = std::max (proc.takePeakOut(), levelOut * 0.88f);
     grid.setColour (g ? look::accent : look::mute); follow.setColour (g ? look::mute : look::accent);
     listen.setText (proc.isPlaying() ? "[ STOP ]" : "[ LISTEN ]"); listen.setColour (proc.isPlaying() ? look::accent : look::ink);
@@ -421,7 +434,7 @@ void SedimentEditor::refresh()
     if (sayTicks > 0) { --sayTicks; infoText = said; hear.setVisible (false); lock.setVisible (false); }
     else if (s != nullptr)
     {
-        int n = 0; float l = 1; const float keep = 1.0f - p.erosion * 0.01f * 0.62f; for (const auto& e : snap.events) if (e.source == s->start && e.at <= snap.position) { ++n; if (! s->locked) l *= keep; }
+        int n = 0; float l = 1; const float keep = 1.0f - p.erosion * 0.01f * 0.62f; for (const auto& e : snap.events) if (e.source == s->start && e.at <= snap.position) { ++n; if (! s->locked) l *= keep; if (p.chosenOnly && s->chosen) l = std::max (p.chosenFloor(), l); }
         const char* const names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }; juce::String note;
         if (s->tonal > 0.5f && s->hz > 0) { const int m = juce::roundToInt (69 + 12 * std::log2 (s->hz / 440.0f)); note = dot + names[((m % 12) + 12) % 12] + juce::String (m / 12 - 1); }
         infoText = "From " + look::time ((double) s->start / snap.sampleRate) + dot + (s->bright < 0.33f ? "dark" : s->bright < 0.6f ? "middling" : "bright") + note + dot
@@ -430,7 +443,9 @@ void SedimentEditor::refresh()
     }
     else if (snap.full) infoText = "Sediment remembers the first 20 minutes. After that the track passes through.";
     else if (snap.slices.empty() && ! proc.standalone()) infoText = "Press play in your DAW. Returns start as soon as there is something to bring back.";
-    else infoText = juce::StringArray { "rim = now", "centre = oldest", "once round = one bar", "blue = pitched", "red = already returned", "circle = locked", "click a slice to pick it" }.joinIntoString (dot);
+    else if (p.chosenOnly) infoText = snap.chosen == 0 ? juce::String ("Click layers in the rings to choose them. Until you do, glitches come from all of them.")
+                                    : juce::String (snap.chosen) + (snap.chosen == 1 ? " layer" : " layers") + " chosen" + dot + "click a layer to add it or let it go" + dot + "each can return once it has played";
+    else infoText = juce::StringArray { "rim = now", "centre = oldest", "once round = one bar", "blue = pitched", "red = returned", "circle = locked", "click one to pick it" }.joinIntoString (dot);
     page.repaint();
 }
 

@@ -64,6 +64,17 @@ int main()
             const float up = drag (0, -40), down = drag (0, 40), right = drag (40, 0), left = drag (-40, 0), fine = drag (0, -40, juce::ModifierKeys::shiftModifier);
             check (up > 60 && down < 40 && right > 55 && left < 45, "dragging up or right turns a control up, down or left turns it down"); check (fine > 51 && fine < up - 10, "Shift makes it finer"); check (drag (0, 900) < 0.5f && drag (900, 0) > 99.5f, "and both reach the ends");
         }
+        {
+            // click the rings as a user would, then save and reopen
+            auto& r = e.ringView(); set (p, "chosen", 1); e.refresh(); const auto now = juce::Time::getCurrentTime();
+            auto click = [&] (juce::Point<float> at) { r.mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 0, 0, 0, 0, 0, &r, &r, now, at, now, 1, false)); juce::AudioBuffer<float> b (2, 64); b.clear(); juce::MidiBuffer m; p.processBlockBypassed (b, m); e.refresh(); p.snapshot (snap); };
+            juce::Point<float> spot; for (float x = 400; x < 650 && snap.chosen == 0; x += 5) { spot = { x, 300 }; click (spot); }
+            std::int64_t picked = -1; int marked = 0; for (const auto& x : snap.slices) if (x.chosen) { picked = x.start; ++marked; } bool only = ! snap.events.empty(); for (const auto& x : snap.events) only = only && x.source == picked;
+            check (snap.chosen == 1 && marked == 1 && only, "a click in the rings chooses a layer, and only it returns");
+            juce::MemoryBlock state; p.getStateInformation (state); click (spot); check (snap.chosen == 0, "a second click lets it go");
+            p.setStateInformation (state.getData(), (int) state.getSize()); { juce::AudioBuffer<float> b (2, 64); b.clear(); juce::MidiBuffer m; p.processBlockBypassed (b, m); } p.snapshot (snap); bool back = false; for (const auto& x : snap.slices) back = back || (x.start == picked && x.chosen);
+            check (back && snap.chosen == 1, "choices are saved with the project"); p.chooseNone(); set (p, "chosen", 0);
+        }
         p.forget(); p.snapshot (snap); check (snap.slices.empty(), "Forget empties the memory");
     }
     {

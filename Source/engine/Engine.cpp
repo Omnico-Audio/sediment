@@ -46,7 +46,7 @@ Engine::Engine (double sampleRate)
     segs[0] = { -1, lat, false }; segCount = 1;
     delayL.assign ((size_t) lat, 0.0f); delayR.assign ((size_t) lat, 0.0f);
     wetL.assign (1024, 0.0f); wetR.assign (1024, 0.0f); duck.assign (1024, 1.0f); under.assign (1024, 1.0f);
-    for (auto& r : lockRequests) r.store (0);
+    for (auto& r : markRequests) r.store (0);
     topUp();
 }
 
@@ -195,12 +195,12 @@ void Engine::decide (std::int64_t f)
     {
         if (it->start == s.start && it->bright == s.bright && it->pitch == s.pitch && it->loud == s.loud && it->rms == s.rms) return;
         const auto from = std::min (it->start, s.start);
-        *it = s; it->locked = isLocked (s.start); changed (from);
+        *it = s; mark (*it); changed (from);
     }
     else if (is)
     {
         if ((int) sl.size() >= maxSlices) return;
-        s.locked = isLocked (s.start);
+        mark (s);
         sl.insert (it, s); changed (s.start);
     }
     else { const auto from = it->start; sl.erase (it); changed (from); }
@@ -273,12 +273,17 @@ void Engine::changed (std::int64_t from)
     planned = std::max<std::int64_t> (0, from);
     ev.erase (std::lower_bound (ev.begin(), ev.end(), planned, [] (const Event& e, std::int64_t v) { return e.at < v; }), ev.end());
     for (auto& s : sl) s.left = 1.0f;
-    const float keep = 1.0f - par.erosion * 0.01f * 0.62f;
     for (const auto& e : ev)
     {
         const auto i = (size_t) firstSliceAtOrAfter (e.source);
-        if (i < sl.size() && sl[i].start == e.source && ! sl[i].locked) sl[i].left *= keep;
+        if (i < sl.size() && sl[i].start == e.source) wear (sl[i]);
     }
+}
+
+void Engine::wear (Slice& s) const
+{
+    if (! s.locked) s.left *= 1.0f - par.erosion * 0.01f * 0.62f;
+    if (choosing() && s.chosen) s.left = std::max (par.chosenFloor(), s.left);
 }
 
 void Engine::addSteps (const Transport& t, std::int64_t position, int n)
@@ -383,8 +388,14 @@ void Engine::planOne (std::int64_t at, std::int32_t keyA, std::int32_t keyB, con
     Slice* best = nullptr; float bestScore = 1.0e9f;
     auto consider = [&] (Slice& c)
     {
-        if (c.left < 0.08f || c.loud < 0.12f) return;
+        if (choosing() ? ! c.chosen : c.left < 0.08f || c.loud < 0.12f) return;
         const float d = std::abs (c.bright - target->bright) * 1.1f + std::abs (c.pitch - target->pitch) * 0.8f + std::abs (c.loud - target->loud) * 0.5f;
+        if (choosing())                                                                     // few, and all asked for: share the returns out, leaning with Recall
+        {
+            const float score = d * want * 0.5f + rnd (c.start, at, 2, seed);
+            if (score < bestScore) { bestScore = score; best = &c; }
+            return;
+        }
         const float atBest = d * want - std::min (1.0f, (float) (newest - c.start) / span) * 0.25f
                            - (c.locked ? 0.3f : c.left < 1.0f ? 0.24f * c.left : 0.0f);     // what has returned tends to return again
         if (atBest >= bestScore) return;                                                    // chance can only raise it
@@ -392,10 +403,11 @@ void Engine::planOne (std::int64_t at, std::int32_t keyA, std::int32_t keyB, con
         if (score < bestScore) { bestScore = score; best = &c; }
     };
     const auto first = (size_t) firstSliceAtOrAfter (oldest);
-    for (int i = 0; i < numLocks; ++i)
+    const auto& kept = choosing() ? chosen : locked;                            // available after they leave the memory
+    for (int i = 0; i < kept.n; ++i)
     {
-        const auto j = (size_t) firstSliceAtOrAfter (lockAt[(size_t) i]);
-        if (j < first && j < sl.size() && sl[j].start == lockAt[(size_t) i]) consider (sl[j]);
+        const auto j = (size_t) firstSliceAtOrAfter (kept.at[(size_t) i]);
+        if (j < first && j < sl.size() && sl[j].start == kept.at[(size_t) i] && sl[j].start < newest) consider (sl[j]);
     }
     for (size_t i = first; i < sl.size() && sl[i].start < newest; ++i) consider (sl[i]);
     if (best == nullptr) return;
@@ -415,7 +427,7 @@ void Engine::planOne (std::int64_t at, std::int32_t keyA, std::int32_t keyB, con
     e.pan = (rnd (keyA, keyB, 5, seed) - 0.5f) * 0.8f;
     e.salt = (std::uint32_t) (rnd (keyA, keyB, 6, seed) * 16777216.0f);
     addMoves (e, *best, *target, keyA, keyB, unit, room);
-    if (! best->locked) best->left *= 1.0f - par.erosion * 0.01f * 0.62f;
+    wear (*best);
     ev.push_back (e);
 }
 
@@ -497,39 +509,40 @@ std::uint32_t Engine::take() const
 }
 
 //======================================================================================= locks
-bool Engine::isLocked (std::int64_t start) const
+void Engine::Marks::set (std::int64_t s, bool on)
 {
-    for (int i = 0; i < numLocks; ++i) if (lockAt[(size_t) i] == start) return true;
-    return false;
+    const auto i = std::find (at.begin(), at.begin() + n, s); const bool was = i != at.begin() + n;
+    if (on && ! was && n < maxLocks) at[(size_t) n++] = s;
+    if (! on && was) *i = at[(size_t) --n];
 }
-void Engine::requestLock (std::int64_t start, bool on)
-{
-    const int w = lockWrite.load();
-    lockRequests[(size_t) (w % lockQueue)].store (on ? start + 1 : -(start + 1));
-    lockWrite.store (w + 1, std::memory_order_release);
-}
-void Engine::setLocks (const std::vector<std::int64_t>& v)
-{
-    numLocks = 0;
-    for (auto s : v) if (numLocks < maxLocks) lockAt[(size_t) numLocks++] = s;
-    for (auto& s : sl) s.locked = isLocked (s.start);
-    dirty = true;
-}
-std::vector<std::int64_t> Engine::locks() const { return { lockAt.begin(), lockAt.begin() + numLocks }; }
+void Engine::Marks::setAll (const std::vector<std::int64_t>& v) { n = 0; for (auto s : v) set (s, true); }
 
-void Engine::applyLocks()
+void Engine::request (std::int64_t v)
 {
-    const int w = lockWrite.load (std::memory_order_acquire);
-    if (w == lockRead) return;
-    for (; lockRead < w; ++lockRead)
+    const int w = markWrite.load();
+    markRequests[(size_t) (w % markQueue)].store (v);
+    markWrite.store (w + 1, std::memory_order_release);
+}
+void Engine::requestLock (std::int64_t start, bool on) { const auto v = 2 * (start + 1); request (on ? v : -v); }
+void Engine::requestChoice (std::int64_t start, bool on) { const auto v = 2 * (start + 1) + 1; request (on ? v : -v); }
+void Engine::requestNoChoices() { request (0); }
+void Engine::setLocks (const std::vector<std::int64_t>& v) { locked.setAll (v); for (auto& s : sl) mark (s); dirty = true; }
+void Engine::setChoices (const std::vector<std::int64_t>& v) { chosen.setAll (v); for (auto& s : sl) mark (s); dirty = true; }
+std::vector<std::int64_t> Engine::locks() const { return locked.list(); }
+std::vector<std::int64_t> Engine::choices() const { return chosen.list(); }
+
+void Engine::applyMarks()
+{
+    const int w = markWrite.load (std::memory_order_acquire);
+    if (w == markRead) return;
+    for (; markRead < w; ++markRead)
     {
-        const auto v = lockRequests[(size_t) (lockRead % lockQueue)].load(); const auto s = std::abs (v) - 1;
-        if (v > 0 && ! isLocked (s) && numLocks < maxLocks) lockAt[(size_t) numLocks++] = s;
-        if (v < 0) for (int i = 0; i < numLocks; ++i) if (lockAt[(size_t) i] == s) { lockAt[(size_t) i] = lockAt[(size_t) --numLocks]; break; }
-        const auto j = (size_t) firstSliceAtOrAfter (s);
-        if (j < sl.size() && sl[j].start == s) sl[j].locked = v > 0;
+        const auto v = markRequests[(size_t) (markRead % markQueue)].load(), a = std::abs (v);
+        if (v == 0) { chosen.n = 0; if (par.chosenOnly) dirty = true; continue; }
+        const bool choice = (a & 1) != 0; (choice ? chosen : locked).set (a / 2 - 1, v > 0);
+        if (! choice || par.chosenOnly) dirty = true;           // a choice made while they don't count changes nothing yet
     }
-    dirty = true;
+    for (auto& s : sl) mark (s);
 }
 
 //======================================================================================= sound
@@ -710,7 +723,7 @@ void Engine::render (std::int64_t position, float* l, float* r, float* duckTo, f
 void Engine::process (float* left, float* right, int total, const Transport& t, const Params& p, float mix, bool offline, bool returnsOnly)
 {
     if (p != par) { par = p; dirty = true; }
-    applyLocks();
+    applyMarks();
     if (mixNow < 0) mixNow = mix;
     const float only = returnsOnly ? 1.0f : 0.0f; if (onlyNow < 0) onlyNow = only;
     const float onlyStep = (only - onlyNow) / (float) std::max (1, total);
@@ -799,7 +812,7 @@ void Engine::prepare (Snapshot& s) { s.slices.reserve (maxSlices); s.events.rese
 void Engine::fillSnapshot (Snapshot& s) const
 {
     s.slices.assign (sl.begin(), sl.end()); s.events.assign (ev.begin(), ev.end());
-    s.position = outPosition; s.heardUntil = heardEnd; s.barStart = barStart; s.barLength = barLength; s.take = take(); s.sampleRate = sr;
+    s.position = outPosition; s.heardUntil = heardEnd; s.barStart = barStart; s.barLength = barLength; s.take = take(); s.sampleRate = sr; s.chosen = chosen.n;
     s.full = heardEnd >= maxSamples - 3 * chunkSize;
 }
 } // namespace sediment
